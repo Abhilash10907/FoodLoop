@@ -1,0 +1,77 @@
+from flask import Blueprint, g, jsonify, request
+from utils.auth import login_required
+from services import inventory_service
+
+items_bp = Blueprint("items", __name__, url_prefix="/api/items")
+
+
+@items_bp.route("", methods=["GET"])
+@login_required
+def get_items():
+    search = request.args.get("search", "")
+    category = request.args.get("category", "")
+    status = request.args.get("status", "")
+    sort_by = request.args.get("sort", "expiry_asc")
+    include_consumed = request.args.get("include_consumed", "false").lower() == "true"
+
+    items = inventory_service.list_items(
+        user_id=g.current_user.id,
+        search=search,
+        category=category,
+        status=status,
+        include_consumed=include_consumed,
+        sort_by=sort_by,
+    )
+    return jsonify({"items": items, "count": len(items)}), 200
+
+
+@items_bp.route("", methods=["POST"])
+@login_required
+def add_item():
+    data = request.get_json(silent=True) or {}
+    try:
+        item = inventory_service.create_item(g.current_user.id, data)
+        return jsonify({"item": item, "message": "Food item added."}), 201
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@items_bp.route("/seed", methods=["POST"])
+@login_required
+def seed_items():
+    items = inventory_service.seed_demo_items(g.current_user.id)
+    return jsonify({"items": items, "count": len(items), "message": "Sample groceries and medicines added."}), 201
+
+
+@items_bp.route("/<int:item_id>", methods=["GET"])
+@login_required
+def get_item(item_id):
+    try:
+        item = inventory_service.get_item_for_user(item_id, g.current_user.id)
+        from services.expiry_service import compute_expiry_info
+        return jsonify({"item": item.to_dict(expiry_info=compute_expiry_info(item.expiry_date))}), 200
+    except LookupError as exc:
+        return jsonify({"error": str(exc)}), 404
+
+
+@items_bp.route("/<int:item_id>", methods=["PUT"])
+@login_required
+def edit_item(item_id):
+    data = request.get_json(silent=True) or {}
+    try:
+        item = inventory_service.update_item(item_id, g.current_user.id, data)
+        return jsonify({"item": item, "message": "Food item updated."}), 200
+    except LookupError as exc:
+        return jsonify({"error": str(exc)}), 404
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@items_bp.route("/<int:item_id>", methods=["DELETE"])
+@login_required
+def remove_item(item_id):
+    try:
+        inventory_service.delete_item(item_id, g.current_user.id)
+        return jsonify({"message": "Food item deleted."}), 200
+    except LookupError as exc:
+        return jsonify({"error": str(exc)}), 404

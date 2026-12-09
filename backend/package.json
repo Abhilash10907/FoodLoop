@@ -1,0 +1,11 @@
+{
+  "name": "foodloop-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Convenience npm scripts for running the FoodLoop Python Flask backend",
+  "scripts": {
+    "dev": ".venv\\Scripts\\python.exe run.py",
+    "start": ".venv\\Scripts\\python.exe run.py",
+    "test": ".venv\\Scripts\\python.exe -m pytest -v"
+  }
+}

@@ -1,0 +1,316 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { Loader2, Upload, X } from "lucide-react";
+import { api } from "@/lib/api";
+import {
+  FOOD_CATEGORIES,
+  FOOD_UNITS,
+  type DateType,
+  type FoodItem,
+} from "@/lib/types";
+
+interface FoodItemModalProps {
+  open: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+  editingItem?: FoodItem | null;
+  defaultCategory?: string;
+}
+
+export function FoodItemModal({
+  open,
+  onClose,
+  onSaved,
+  editingItem,
+  defaultCategory = "Vegetables",
+}: FoodItemModalProps) {
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  const [name, setName] = useState("");
+  const [category, setCategory] = useState<string>("Vegetables");
+  const [quantity, setQuantity] = useState<string>("1");
+  const [unit, setUnit] = useState<string>("pcs");
+  const [purchaseDate, setPurchaseDate] = useState(todayStr);
+  const [expiryDate, setExpiryDate] = useState(todayStr);
+  const [dateType, setDateType] = useState<DateType>("Expiry");
+  const [barcode, setBarcode] = useState("");
+  const [imagePath, setImagePath] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (editingItem) {
+      setName(editingItem.name);
+      setCategory(editingItem.category);
+      setQuantity(String(editingItem.quantity));
+      setUnit(editingItem.unit);
+      setPurchaseDate(editingItem.purchase_date);
+      setExpiryDate(editingItem.expiry_date);
+      setDateType(editingItem.date_type);
+      setBarcode(editingItem.barcode || "");
+      setImagePath(editingItem.image_path || null);
+    } else {
+      setName("");
+      setCategory(defaultCategory);
+      setQuantity("1");
+      setUnit(defaultCategory === "Medicine" ? "strip" : "pcs");
+      setPurchaseDate(todayStr);
+      const nextWeek = new Date();
+      nextWeek.setDate(nextWeek.getDate() + 5);
+      setExpiryDate(nextWeek.toISOString().slice(0, 10));
+      setDateType("Expiry");
+      setBarcode("");
+      setImagePath(null);
+    }
+    setError(null);
+  }, [editingItem, open, todayStr, defaultCategory]);
+
+  if (!open) return null;
+
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    setError(null);
+    try {
+      const res = await api.scan.uploadImage(file);
+      setImagePath(res.image_path);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Image upload failed.");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (saving) return;
+    setError(null);
+
+    const qtyNum = parseFloat(quantity);
+    if (!name.trim()) {
+      setError("Please enter a food name.");
+      return;
+    }
+    if (isNaN(qtyNum) || qtyNum <= 0) {
+      setError("Quantity must be greater than zero.");
+      return;
+    }
+    if (expiryDate < purchaseDate) {
+      setError("Expiry date cannot be earlier than purchase date.");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const payload = {
+        name: name.trim(),
+        category,
+        quantity: qtyNum,
+        unit,
+        purchase_date: purchaseDate,
+        expiry_date: expiryDate,
+        date_type: dateType,
+        barcode: barcode.trim() || null,
+        image_path: imagePath,
+      };
+      if (editingItem) {
+        await api.items.update(editingItem.id, payload);
+      } else {
+        await api.items.create(payload);
+      }
+      onSaved();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save food item.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4">
+      <div className="w-full sm:max-w-lg bg-[var(--bg-card)] rounded-t-3xl sm:rounded-3xl border border-[var(--border-soft)] shadow-2xl max-h-[90vh] overflow-y-auto p-6">
+        <div className="flex items-center justify-between mb-5">
+          <h2 className="font-display text-2xl font-bold text-emerald-950 dark:text-white">
+            {editingItem ? "Edit Food Item" : "Add Food to Pantry"}
+          </h2>
+          <button
+            onClick={onClose}
+            aria-label="Close modal"
+            className="p-2 rounded-full hover:bg-[var(--bg-mint)] transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {error && (
+            <div className="p-3 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm font-medium">
+              {error}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+              Food Name *
+            </label>
+            <input
+              type="text"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g., Fresh Tomatoes, Amul Milk"
+              className="w-full px-4 py-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-cream)] focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                Category
+              </label>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="w-full px-3.5 py-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-cream)] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              >
+                {FOOD_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                Date Label Type
+              </label>
+              <select
+                value={dateType}
+                onChange={(e) => setDateType(e.target.value as DateType)}
+                className="w-full px-3.5 py-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-cream)] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              >
+                <option value="Expiry">Expiry</option>
+                <option value="Use By">Use By</option>
+                <option value="Best Before">Best Before</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                Quantity *
+              </label>
+              <input
+                type="number"
+                step="0.1"
+                min="0.1"
+                required
+                value={quantity}
+                onChange={(e) => setQuantity(e.target.value)}
+                className="w-full px-4 py-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-cream)] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                Unit
+              </label>
+              <select
+                value={unit}
+                onChange={(e) => setUnit(e.target.value)}
+                className="w-full px-3.5 py-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-cream)] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              >
+                {FOOD_UNITS.map((u) => (
+                  <option key={u} value={u}>
+                    {u}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                Purchase Date *
+              </label>
+              <input
+                type="date"
+                required
+                value={purchaseDate}
+                onChange={(e) => setPurchaseDate(e.target.value)}
+                className="w-full px-3.5 py-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-cream)] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                Expiry Date *
+              </label>
+              <input
+                type="date"
+                required
+                value={expiryDate}
+                min={purchaseDate}
+                onChange={(e) => setExpiryDate(e.target.value)}
+                className="w-full px-3.5 py-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-cream)] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                Barcode / GTIN (Optional)
+              </label>
+              <input
+                type="text"
+                value={barcode}
+                onChange={(e) => setBarcode(e.target.value)}
+                placeholder="e.g., 8901234567890"
+                className="w-full px-4 py-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-cream)] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="flex items-center justify-center gap-2 px-4 py-3 rounded-2xl border border-dashed border-emerald-400 bg-[var(--bg-mint)]/50 text-sm font-semibold cursor-pointer hover:bg-[var(--bg-mint)] transition-colors">
+                {uploading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Upload className="w-4 h-4" />
+                )}
+                {imagePath ? "Photo Attached ✓" : "Attach Photo"}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handleImageUpload}
+                  className="hidden"
+                />
+              </label>
+            </div>
+          </div>
+
+          <div className="pt-2 flex gap-3">
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 py-3.5 rounded-2xl border border-[var(--border-soft)] font-semibold text-sm hover:bg-[var(--bg-mint)] transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="flex-1 py-3.5 rounded-2xl bg-emerald-900 hover:bg-emerald-800 text-white font-bold text-sm shadow-md disabled:opacity-60 flex items-center justify-center gap-2 dark:bg-emerald-500 dark:text-emerald-950"
+            >
+              {saving && <Loader2 className="w-4 h-4 animate-spin" />}
+              {editingItem ? "Save Changes" : "Add to Pantry"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
