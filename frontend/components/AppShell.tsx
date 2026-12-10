@@ -40,6 +40,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [urgentCount, setUrgentCount] = useState(0);
+  const [communityDonationsCount, setCommunityDonationsCount] = useState(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   useEffect(() => {
@@ -53,6 +54,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     api.alerts
       .list()
       .then((res) => setUrgentCount(res.counts.total_urgent))
+      .catch(() => {});
+    api.donations
+      .communityFeed()
+      .then((res) => setCommunityDonationsCount(res.available_count))
       .catch(() => {});
   }, [user]);
 
@@ -115,6 +120,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     }`}
                   >
                     {urgentCount}
+                  </span>
+                )}
+                {item.href === "/donations" && communityDonationsCount > 0 && (
+                  <span
+                    className={`px-2 py-0.5 text-xs rounded-full font-bold ${
+                      active
+                        ? "bg-emerald-200 text-emerald-950"
+                        : "bg-emerald-600 text-white"
+                    }`}
+                  >
+                    {communityDonationsCount}
                   </span>
                 )}
               </Link>

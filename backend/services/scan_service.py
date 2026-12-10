@@ -1,3 +1,5 @@
+import base64
+import json
 import re
 from datetime import date, timedelta
 import calendar
@@ -604,4 +606,67 @@ def parse_barcode(raw_code: str, lookup_product: bool = True) -> dict:
         "date_type": date_type,
         "has_expiry": has_expiry,
         "message": message,
+    }
+
+
+def extract_label_with_gemini(
+    image_bytes: bytes, mime_type: str, api_key: str
+) -> dict:
+    """
+    Optional AI Vision fallback using Gemini Flash for blurry or curved product labels.
+    Returns the same schema as parse_ocr_text.
+    """
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY is not configured.")
+
+    b64_img = base64.b64encode(image_bytes).decode("utf-8")
+    prompt = (
+        "Read this food or medicine package label carefully, even if slightly blurry. "
+        "Extract ONLY what is visibly printed as JSON with keys: "
+        "product_name (string or null), mfg_date (YYYY-MM-DD or null), "
+        "expiry_date (YYYY-MM-DD or null), date_type ('Expiry' | 'Use By' | 'Best Before'), "
+        "quantity (number or null), unit (string or null). "
+        "Never confuse manufacturing/packed date (MFG/MFD/PKD) with expiry date. "
+        "If expiry_date is unreadable, return null for expiry_date."
+    )
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"gemini-2.5-flash:generateContent?key={api_key}"
+    )
+    payload = {
+        "contents": [
+            {
+                "parts": [
+                    {"text": prompt},
+                    {"inline_data": {"mime_type": mime_type, "data": b64_img}},
+                ]
+            }
+        ],
+        "generationConfig": {"responseMimeType": "application/json"},
+    }
+    resp = requests.post(url, json=payload, timeout=15)
+    resp.raise_for_status()
+    data = resp.json()
+    raw_json = data["candidates"][0]["content"]["parts"][0]["text"]
+    parsed = json.loads(raw_json)
+
+    exp = parsed.get("expiry_date")
+    dtype = parsed.get("date_type") or "Expiry"
+    if dtype not in ("Expiry", "Use By", "Best Before"):
+        dtype = "Expiry"
+
+    return {
+        "product_name": parsed.get("product_name") or "",
+        "mfg_date": parsed.get("mfg_date"),
+        "expiry_date": exp,
+        "date_type": dtype,
+        "quantity": parsed.get("quantity"),
+        "unit": parsed.get("unit"),
+        "confidence": "high" if exp else "none",
+        "needs_manual_expiry": not bool(exp),
+        "message": (
+            f"AI Vision detected {dtype} date ({exp}). Please review and confirm."
+            if exp
+            else "AI Vision could not read an expiry date. Please enter it manually."
+        ),
     }

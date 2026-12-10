@@ -208,6 +208,13 @@ def test_recipes_and_donations_and_stats(client):
     )
     assert good_don.status_code == 201
 
+    # Other community members see available donation in community-feed, donor does not
+    feed_other = client.get("/api/donations/community-feed", headers=auth_headers(client.token2))
+    assert feed_other.status_code == 200
+    assert feed_other.get_json()["available_count"] == 1
+    feed_self = client.get("/api/donations/community-feed", headers=auth_headers(client.token1))
+    assert feed_self.get_json()["available_count"] == 0
+
     # Stats reflect real records
     stats_res = client.get("/api/stats", headers=auth_headers(client.token1))
     assert stats_res.status_code == 200

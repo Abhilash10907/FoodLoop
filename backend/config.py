@@ -29,6 +29,9 @@ class Config:
     SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "").strip()
     SMTP_FROM_NAME = os.environ.get("SMTP_FROM_NAME", "FoodLoop Alerts").strip()
 
+    # Optional Gemini API key for Vision AI fallback on blurry product labels
+    GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+
     SESSION_COOKIE_NAME = "foodloop_session"
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"

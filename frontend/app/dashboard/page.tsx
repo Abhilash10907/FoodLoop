@@ -22,7 +22,7 @@ import { ExpiryBadge } from "@/components/ExpiryBadge";
 import { FoodItemModal } from "@/components/FoodItemModal";
 import { useAuth } from "@/hooks/useAuth";
 import { api } from "@/lib/api";
-import type { AlertsResponse, FoodItem, Recipe, StatsResponse } from "@/lib/types";
+import type { AlertsResponse, Donation, FoodItem, Recipe, StatsResponse } from "@/lib/types";
 
 export default function DashboardPage() {
   const { user } = useAuth();
@@ -30,6 +30,7 @@ export default function DashboardPage() {
   const [alerts, setAlerts] = useState<AlertsResponse | null>(null);
   const [recentItems, setRecentItems] = useState<FoodItem[]>([]);
   const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [communityDonations, setCommunityDonations] = useState<Donation[]>([]);
   const [loading, setLoading] = useState(true);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [seeding, setSeeding] = useState(false);
@@ -37,16 +38,18 @@ export default function DashboardPage() {
   const loadDashboard = useCallback(async () => {
     setLoading(true);
     try {
-      const [statsRes, alertsRes, itemsRes, recipesRes] = await Promise.all([
+      const [statsRes, alertsRes, itemsRes, recipesRes, feedRes] = await Promise.all([
         api.stats.get(),
         api.alerts.list(),
         api.items.list({ sort: "newest" }),
         api.recipes.list(),
+        api.donations.communityFeed(),
       ]);
       setStats(statsRes);
       setAlerts(alertsRes);
       setRecentItems(itemsRes.items.slice(0, 5));
       setRecipes(recipesRes.recipes.slice(0, 3));
+      setCommunityDonations(feedRes.latest_donations);
     } finally {
       setLoading(false);
     }
@@ -240,6 +243,43 @@ export default function DashboardPage() {
                 </motion.div>
               );
             })}
+          </div>
+        )}
+
+        {/* Community Donations Banner */}
+        {communityDonations.length > 0 && (
+          <div className="rounded-3xl bg-gradient-to-r from-emerald-50 to-sky-50 dark:from-emerald-950/60 dark:to-sky-950/40 border border-emerald-200 dark:border-emerald-800 p-5 shadow-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+              <div className="flex items-center gap-2.5">
+                <HeartHandshake className="w-5 h-5 text-emerald-700 dark:text-emerald-300" />
+                <h2 className="font-display text-lg font-bold">
+                  Community Food Available to Collect
+                </h2>
+              </div>
+              <Link
+                href="/donations"
+                className="text-xs font-bold text-emerald-800 dark:text-emerald-300 hover:underline flex items-center gap-1"
+              >
+                Browse &amp; Request <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+            <div className="grid sm:grid-cols-3 gap-3">
+              {communityDonations.map((d) => (
+                <Link
+                  key={d.id}
+                  href="/donations"
+                  className="p-3.5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-soft)] hover:border-emerald-400 transition-colors"
+                >
+                  <p className="font-semibold text-sm">{d.food_name}</p>
+                  <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                    {d.quantity} {d.unit} • Shared by {d.donor_name}
+                  </p>
+                  <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 mt-1">
+                    Pickup: {d.pickup_location}
+                  </p>
+                </Link>
+              ))}
+            </div>
           </div>
         )}
 

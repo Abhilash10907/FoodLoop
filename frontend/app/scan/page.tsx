@@ -150,7 +150,7 @@ export default function ScanPage() {
       const url = URL.createObjectURL(blob);
       setPreviewUrl(url);
       stopOcrCamera();
-      runOcrOnImage(url);
+      runOcrOnImage(url, file);
     }, "image/jpeg", 0.92);
   };
 
@@ -160,7 +160,7 @@ export default function ScanPage() {
     setSelectedFile(file);
     const url = URL.createObjectURL(file);
     setPreviewUrl(url);
-    runOcrOnImage(url);
+    runOcrOnImage(url, file);
   };
 
   const startInfoCamera = async () => {
@@ -274,27 +274,48 @@ export default function ScanPage() {
       img.onload = () => {
         const targetWidth = Math.max(img.width, Math.min(1600, img.width * 2));
         const scale = targetWidth / img.width;
+        const w = Math.round(img.width * scale);
+        const h = Math.round(img.height * scale);
         const canvas = document.createElement("canvas");
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
+        canvas.width = w;
+        canvas.height = h;
         const ctx = canvas.getContext("2d");
         if (!ctx) {
           resolve(imageSource);
           return;
         }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const data = imageData.data;
-        // Gentle grayscale + mild contrast (1.25x) so unevenly lit yellow/cream labels don't clip
-        const contrast = 1.25;
+        ctx.drawImage(img, 0, 0, w, h);
+        const imageData = ctx.getImageData(0, 0, w, h);
+        const src = imageData.data;
+
+        // 1. Convert to grayscale with gentle contrast (1.3x)
+        const gray = new Float32Array(w * h);
+        const contrast = 1.3;
         const intercept = 128 * (1 - contrast);
-        for (let i = 0; i < data.length; i += 4) {
-          const gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-          const boosted = Math.max(0, Math.min(255, gray * contrast + intercept));
-          data[i] = boosted;
-          data[i + 1] = boosted;
-          data[i + 2] = boosted;
+        for (let i = 0; i < w * h; i++) {
+          const idx = i * 4;
+          const lum = 0.299 * src[idx] + 0.587 * src[idx + 1] + 0.114 * src[idx + 2];
+          gray[i] = Math.max(0, Math.min(255, lum * contrast + intercept));
         }
+
+        // 2. Apply 3x3 sharpening kernel [0, -1, 0, -1, 5, -1, 0, -1, 0] to crisp up slightly blurry text
+        for (let y = 1; y < h - 1; y++) {
+          for (let x = 1; x < w - 1; x++) {
+            const p = y * w + x;
+            const sharp =
+              5 * gray[p] -
+              gray[p - 1] -
+              gray[p + 1] -
+              gray[p - w] -
+              gray[p + w];
+            const val = Math.max(0, Math.min(255, sharp));
+            const idx = p * 4;
+            src[idx] = val;
+            src[idx + 1] = val;
+            src[idx + 2] = val;
+          }
+        }
+
         ctx.putImageData(imageData, 0, 0);
         resolve(canvas.toDataURL("image/png"));
       };
@@ -303,7 +324,7 @@ export default function ScanPage() {
     });
   };
 
-  const runOcrOnImage = async (imageSource: string) => {
+  const runOcrOnImage = async (imageSource: string, file?: File) => {
     setScanningOcr(true);
     setOcrProgress(0);
     setError(null);
@@ -352,6 +373,18 @@ export default function ScanPage() {
         ) {
           text = `${text}\n--- Pass 2 ---\n${fallbackText}`;
           parsed = fallbackParsed;
+        }
+      }
+
+      // 3-pass optional AI Vision fallback for blurry labels when GEMINI_API_KEY is configured
+      if ((!parsed.expiry_date || parsed.needs_manual_expiry) && file) {
+        try {
+          const visionParsed = await api.scan.visionScan(file);
+          if (visionParsed.expiry_date) {
+            parsed = visionParsed;
+          }
+        } catch {
+          // GEMINI_API_KEY not configured or unavailable; keep OCR result
         }
       }
 

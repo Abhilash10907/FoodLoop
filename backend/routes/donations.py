@@ -1,8 +1,34 @@
 from flask import Blueprint, g, jsonify, request
 from utils.auth import login_required
 from services import donation_service
+from models.donation import Donation
 
 donations_bp = Blueprint("donations", __name__, url_prefix="/api/donations")
+
+
+@donations_bp.route("/community-feed", methods=["GET"])
+@login_required
+def community_feed():
+    available_others = (
+        Donation.query.filter(
+            Donation.status == "available",
+            Donation.user_id != g.current_user.id,
+        )
+        .order_by(Donation.created_at.desc())
+        .all()
+    )
+    return (
+        jsonify(
+            {
+                "available_count": len(available_others),
+                "latest_donations": [
+                    d.to_dict(include_requests=False, current_user_id=g.current_user.id)
+                    for d in available_others[:3]
+                ],
+            }
+        ),
+        200,
+    )
 
 
 @donations_bp.route("", methods=["GET"])

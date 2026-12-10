@@ -169,6 +169,10 @@ export const api = {
         `/api/donations${queryStr ? `?${queryStr}` : ""}`
       );
     },
+    communityFeed: () =>
+      request<{ available_count: number; latest_donations: Donation[] }>(
+        "/api/donations/community-feed"
+      ),
     create: (payload: {
       food_item_id?: number | null;
       food_name: string;
@@ -236,6 +240,14 @@ export const api = {
           body: formData,
         }
       );
+    },
+    visionScan: (file: File) => {
+      const formData = new FormData();
+      formData.append("image", file);
+      return request<OcrParseResult>("/api/scan/vision", {
+        method: "POST",
+        body: formData,
+      });
     },
   },
 };
