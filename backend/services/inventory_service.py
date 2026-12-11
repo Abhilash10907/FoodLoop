@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta, timezone
+import json
 from models import db
 from models.food_item import FoodItem, VALID_CATEGORIES, VALID_DATE_TYPES
 from models.activity import ActivityLog
@@ -94,18 +95,52 @@ def create_item(user_id: int, data: dict) -> dict:
         )
 
     barcode = (data.get("barcode") or "").strip() or None
+    brand = (data.get("brand") or "").strip() or None
     image_path = (data.get("image_path") or "").strip() or None
+
+    mfg_date = (
+        parse_iso_date(data["mfg_date"], "mfg_date")
+        if data.get("mfg_date")
+        else None
+    )
+
+    purchase_price = None
+    if data.get("purchase_price") is not None and data.get("purchase_price") != "":
+        purchase_price = round(float(data["purchase_price"]), 2)
+        if purchase_price < 0:
+            raise ValueError("Purchase price cannot be negative.")
+
+    unit_price = None
+    if data.get("unit_price") is not None and data.get("unit_price") != "":
+        unit_price = round(float(data["unit_price"]), 2)
+        if unit_price < 0:
+            raise ValueError("Unit price cannot be negative.")
+    elif purchase_price is not None and quantity > 0:
+        unit_price = round(purchase_price / quantity, 2)
+
+    field_sources = data.get("field_sources")
+    field_sources_json = (
+        json.dumps(field_sources) if isinstance(field_sources, dict) else None
+    )
 
     item = FoodItem(
         user_id=user_id,
         name=name,
         category=category,
         quantity=quantity,
+        initial_quantity=quantity,
         unit=unit,
         purchase_date=purchase_date,
+        mfg_date=mfg_date,
         expiry_date=expiry_date,
         date_type=date_type,
+        brand=brand,
         barcode=barcode,
+        purchase_price=purchase_price,
+        unit_price=unit_price,
+        receipt_id=data.get("receipt_id"),
+        receipt_item_id=data.get("receipt_item_id"),
+        field_sources=field_sources_json,
         image_path=image_path,
     )
     db.session.add(item)
@@ -144,7 +179,29 @@ def update_item(item_id: int, user_id: int, data: dict) -> dict:
         item.category = category
 
     if "quantity" in data:
-        item.quantity = parse_positive_float(data.get("quantity"), "quantity")
+        new_qty = parse_positive_float(data.get("quantity"), "quantity")
+        if item.initial_quantity is None:
+            item.initial_quantity = max(item.quantity, new_qty)
+        item.quantity = new_qty
+
+    if "purchase_price" in data:
+        if data["purchase_price"] is None or data["purchase_price"] == "":
+            item.purchase_price = None
+        else:
+            p = round(float(data["purchase_price"]), 2)
+            if p < 0:
+                raise ValueError("Purchase price cannot be negative.")
+            item.purchase_price = p
+
+    if "brand" in data:
+        item.brand = (data.get("brand") or "").strip() or None
+
+    if "mfg_date" in data:
+        item.mfg_date = (
+            parse_iso_date(data["mfg_date"], "mfg_date")
+            if data.get("mfg_date")
+            else None
+        )
 
     if "unit" in data:
         unit = (data.get("unit") or "").strip()
@@ -179,7 +236,28 @@ def update_item(item_id: int, user_id: int, data: dict) -> dict:
     if "image_path" in data:
         item.image_path = (data.get("image_path") or "").strip() or None
 
-    if data.get("mark_consumed") is True and item.consumed_at is None:
+    if "consumed_quantity" in data and data["consumed_quantity"] is not None:
+        used = parse_positive_float(data["consumed_quantity"], "consumed_quantity")
+        if item.initial_quantity is None:
+            item.initial_quantity = item.quantity
+        if used >= item.quantity:
+            actual_used = item.quantity
+            item.quantity = 0.0
+            item.consumed_at = datetime.now(timezone.utc)
+        else:
+            actual_used = used
+            item.quantity = round(item.quantity - used, 2)
+        log_activity(
+            user_id=user_id,
+            action="consumed",
+            item_name=item.name,
+            category=item.category,
+            quantity=actual_used,
+            details=f"Consumed {actual_used} {item.unit} of {item.name}",
+        )
+    elif data.get("mark_consumed") is True and item.consumed_at is None:
+        if item.initial_quantity is None:
+            item.initial_quantity = item.quantity
         item.consumed_at = datetime.now(timezone.utc)
         log_activity(
             user_id=user_id,
@@ -220,7 +298,7 @@ def delete_item(item_id: int, user_id: int):
 
 
 def seed_demo_items(user_id: int) -> list[dict]:
-    """Populate realistic starter groceries and sample medicines for testing."""
+    """Populate realistic starter groceries for testing."""
     today = date.today()
     samples = [
         ("Whole Wheat Bread", "Grains", 1, "pack", -2, 1, "Best Before"),
@@ -231,8 +309,6 @@ def seed_demo_items(user_id: int) -> list[dict]:
         ("Ripe Bananas", "Fruits", 6, "pcs", -2, 0, "Expiry"),
         ("Basmati Rice", "Grains", 2, "kg", -10, 45, "Best Before"),
         ("Yogurt / Curd", "Dairy", 400, "g", -1, 2, "Use By"),
-        ("Paracetamol 500mg", "Medicine", 1, "strip", -15, 60, "Expiry"),
-        ("Cough Relief Syrup", "Medicine", 100, "ml", -20, 2, "Expiry"),
     ]
     created = []
     for name, cat, qty, unit, pur_off, exp_off, dtype in samples:

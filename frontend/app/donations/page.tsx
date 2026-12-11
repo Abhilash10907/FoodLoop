@@ -64,10 +64,7 @@ function DonationsContent() {
       ]);
       setDonations(donRes.donations);
       const safeItems = itemsRes.items.filter(
-        (i) =>
-          !i.is_consumed &&
-          i.expiry_status !== "expired" &&
-          i.category !== "Medicine"
+        (i) => !i.is_consumed && i.expiry_status !== "expired"
       );
       setEligibleItems(safeItems);
     } finally {

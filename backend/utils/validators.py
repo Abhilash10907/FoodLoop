@@ -26,18 +26,26 @@ def parse_positive_float(value, field_name: str = "quantity") -> float:
     return round(num, 2)
 
 
-def allowed_file(filename: str) -> bool:
+def allowed_file(filename: str, allow_pdf: bool = False) -> bool:
     if not filename or "." not in filename:
         return False
     ext = filename.rsplit(".", 1)[1].lower()
-    return ext in current_app.config["ALLOWED_EXTENSIONS"]
+    allowed = set(current_app.config["ALLOWED_EXTENSIONS"])
+    if allow_pdf:
+        allowed.add("pdf")
+    return ext in allowed
 
 
-def save_uploaded_image(file_storage) -> str:
+def save_uploaded_image(file_storage, allow_pdf: bool = False) -> str:
     if not file_storage or not file_storage.filename:
         raise ValueError("No file provided.")
-    if not allowed_file(file_storage.filename):
-        raise ValueError("Unsupported file type. Allowed: png, jpg, jpeg, webp.")
+    if not allowed_file(file_storage.filename, allow_pdf=allow_pdf):
+        msg = (
+            "Unsupported file type. Allowed: png, jpg, jpeg, webp, pdf."
+            if allow_pdf
+            else "Unsupported file type. Allowed: png, jpg, jpeg, webp."
+        )
+        raise ValueError(msg)
 
     ext = secure_filename(file_storage.filename).rsplit(".", 1)[1].lower()
     unique_name = f"{uuid.uuid4().hex}.{ext}"

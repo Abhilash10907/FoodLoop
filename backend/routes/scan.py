@@ -41,6 +41,13 @@ def upload_image():
         return jsonify({"error": str(exc)}), 400
 
 
+@scan_bp.route("/vision-status", methods=["GET"])
+@login_required
+def vision_status():
+    api_key = current_app.config.get("GEMINI_API_KEY", "")
+    return jsonify({"vision_configured": bool(api_key)}), 200
+
+
 @scan_bp.route("/vision", methods=["POST"])
 @login_required
 def vision_scan():

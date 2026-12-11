@@ -36,6 +36,31 @@ def add_item():
         return jsonify({"error": str(exc)}), 400
 
 
+@items_bp.route("/batch", methods=["POST"])
+@login_required
+def add_items_batch():
+    data = request.get_json(silent=True) or {}
+    raw_items = data.get("items")
+    if not isinstance(raw_items, list) or not raw_items:
+        return jsonify({"error": "items must be a non-empty list."}), 400
+    created = []
+    try:
+        for entry in raw_items:
+            created.append(inventory_service.create_item(g.current_user.id, entry))
+        return (
+            jsonify(
+                {
+                    "items": created,
+                    "count": len(created),
+                    "message": f"Added {len(created)} item(s) to inventory.",
+                }
+            ),
+            201,
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
 @items_bp.route("/seed", methods=["POST"])
 @login_required
 def seed_items():

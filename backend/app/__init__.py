@@ -31,6 +31,8 @@ def create_app(config_class=Config):
     from routes.donations import donations_bp
     from routes.stats import stats_bp
     from routes.scan import scan_bp
+    from routes.receipts import receipts_bp
+    from routes.expenses import expenses_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(items_bp)
@@ -39,6 +41,8 @@ def create_app(config_class=Config):
     app.register_blueprint(donations_bp)
     app.register_blueprint(stats_bp)
     app.register_blueprint(scan_bp)
+    app.register_blueprint(receipts_bp)
+    app.register_blueprint(expenses_bp)
 
     @app.route("/api/health", methods=["GET"])
     def health():
@@ -54,5 +58,7 @@ def create_app(config_class=Config):
 
     with app.app_context():
         db.create_all()
+        from utils.migrations import run_migrations
+        run_migrations(db.engine)
 
     return app

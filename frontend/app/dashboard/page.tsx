@@ -145,11 +145,17 @@ export default function DashboardPage() {
               Add Food
             </button>
             <Link
-              href="/scan"
+              href="/livescan"
               className="inline-flex items-center gap-2 px-5 py-3 rounded-full bg-[var(--bg-mint)] hover:bg-emerald-200 text-emerald-900 dark:text-emerald-100 font-bold text-sm transition-all"
             >
               <Camera className="w-4 h-4" />
-              Scan Food
+              LiveScan
+            </Link>
+            <Link
+              href="/receipts"
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-full bg-sky-100 hover:bg-sky-200 text-sky-900 font-bold text-sm transition-all"
+            >
+              Scan Receipt
             </Link>
           </div>
         </div>

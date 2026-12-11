@@ -2,8 +2,11 @@ import type {
   AlertsResponse,
   BarcodeParseResult,
   Donation,
+  ExpensesResponse,
   FoodItem,
   OcrParseResult,
+  Receipt,
+  ReceiptMatchCandidate,
   Recipe,
   StatsResponse,
   User,
@@ -93,32 +96,70 @@ export const api = {
     },
     create: (payload: {
       name: string;
+      brand?: string | null;
       category: string;
       quantity: number;
       unit: string;
       purchase_date: string;
+      mfg_date?: string | null;
       expiry_date: string;
       date_type: string;
       barcode?: string | null;
+      purchase_price?: number | null;
+      unit_price?: number | null;
+      receipt_id?: number | null;
+      receipt_item_id?: number | null;
+      field_sources?: Record<string, string>;
       image_path?: string | null;
     }) =>
       request<{ item: FoodItem; message: string }>("/api/items", {
         method: "POST",
         body: JSON.stringify(payload),
       }),
-    update: (
-      id: number,
-      payload: Partial<{
+    createBatch: (
+      items: Array<{
         name: string;
+        brand?: string | null;
         category: string;
         quantity: number;
         unit: string;
         purchase_date: string;
+        mfg_date?: string | null;
+        expiry_date: string;
+        date_type: string;
+        barcode?: string | null;
+        purchase_price?: number | null;
+        unit_price?: number | null;
+        receipt_id?: number | null;
+        receipt_item_id?: number | null;
+        field_sources?: Record<string, string>;
+        image_path?: string | null;
+      }>
+    ) =>
+      request<{ items: FoodItem[]; count: number; message: string }>(
+        "/api/items/batch",
+        {
+          method: "POST",
+          body: JSON.stringify({ items }),
+        }
+      ),
+    update: (
+      id: number,
+      payload: Partial<{
+        name: string;
+        brand: string | null;
+        category: string;
+        quantity: number;
+        unit: string;
+        purchase_date: string;
+        mfg_date: string | null;
         expiry_date: string;
         date_type: string;
         barcode: string | null;
+        purchase_price: number | null;
         image_path: string | null;
         mark_consumed: boolean;
+        consumed_quantity: number;
       }>
     ) =>
       request<{ item: FoodItem; message: string }>(`/api/items/${id}`, {
@@ -148,7 +189,30 @@ export const api = {
       ),
   },
   recipes: {
-    list: () => request<{ recipes: Recipe[]; count: number }>("/api/recipes"),
+    list: (params?: {
+      dietary?: string;
+      protein_max?: boolean;
+      mode?: string;
+    }) => {
+      const qs = new URLSearchParams();
+      if (params?.dietary && params.dietary !== "all")
+        qs.set("dietary", params.dietary);
+      if (params?.protein_max) qs.set("protein_max", "true");
+      if (params?.mode) qs.set("mode", params.mode);
+      const q = qs.toString();
+      return request<{ recipes: Recipe[]; count: number }>(
+        `/api/recipes${q ? `?${q}` : ""}`
+      );
+    },
+    ask: (payload: {
+      query: string;
+      dietary?: string;
+      protein_max?: boolean;
+    }) =>
+      request<{ recipe: Recipe }>("/api/recipes/ask", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
   },
   donations: {
     list: (params?: {
@@ -241,13 +305,80 @@ export const api = {
         }
       );
     },
+    visionStatus: () =>
+      request<{ vision_configured: boolean }>("/api/scan/vision-status"),
     visionScan: (file: File) => {
       const formData = new FormData();
       formData.append("image", file);
-      return request<OcrParseResult>("/api/scan/vision", {
+      return request<OcrParseResult & { brand?: string }>("/api/scan/vision", {
         method: "POST",
         body: formData,
       });
     },
+  },
+  receipts: {
+    list: () => request<{ receipts: Receipt[]; count: number }>("/api/receipts"),
+    scan: (file: File | null, ocrText: string) => {
+      const formData = new FormData();
+      if (file) formData.append("file", file);
+      if (ocrText) formData.append("ocr_text", ocrText);
+      return request<{ extracted: Receipt }>("/api/receipts/scan", {
+        method: "POST",
+        body: formData,
+      });
+    },
+    create: (payload: Partial<Receipt>) =>
+      request<{ receipt: Receipt; message: string }>("/api/receipts", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    update: (id: number, payload: Partial<Receipt>) =>
+      request<{ receipt: Receipt; message: string }>(`/api/receipts/${id}`, {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      }),
+    remove: (id: number) =>
+      request<{ message: string }>(`/api/receipts/${id}`, { method: "DELETE" }),
+    matchCandidates: (
+      detections: Array<{
+        id: string;
+        name?: string;
+        brand?: string;
+        barcode?: string;
+      }>
+    ) =>
+      request<{ matches: ReceiptMatchCandidate[] }>(
+        "/api/receipts/match-candidates",
+        {
+          method: "POST",
+          body: JSON.stringify({ detections }),
+        }
+      ),
+    reconcile: (receiptId: number, entries: Array<Record<string, unknown>>) =>
+      request<{ receipt: Receipt; created_items: FoodItem[] }>(
+        `/api/receipts/${receiptId}/reconcile`,
+        {
+          method: "POST",
+          body: JSON.stringify({ entries }),
+        }
+      ),
+  },
+  expenses: {
+    get: (params?: { period?: string; start_date?: string; end_date?: string }) => {
+      const qs = new URLSearchParams();
+      if (params?.period) qs.set("period", params.period);
+      if (params?.start_date) qs.set("start_date", params.start_date);
+      if (params?.end_date) qs.set("end_date", params.end_date);
+      const q = qs.toString();
+      return request<ExpensesResponse>(`/api/expenses${q ? `?${q}` : ""}`);
+    },
+    updateBudget: (monthly_budget: number) =>
+      request<{ monthly_budget: number; message: string }>(
+        "/api/expenses/budget",
+        {
+          method: "PUT",
+          body: JSON.stringify({ monthly_budget }),
+        }
+      ),
   },
 };

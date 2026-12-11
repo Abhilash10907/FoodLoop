@@ -33,7 +33,9 @@ export function FoodItemModal({
   const [unit, setUnit] = useState<string>("pcs");
   const [purchaseDate, setPurchaseDate] = useState(todayStr);
   const [expiryDate, setExpiryDate] = useState(todayStr);
+  const [mfgDate, setMfgDate] = useState("");
   const [dateType, setDateType] = useState<DateType>("Expiry");
+  const [purchasePrice, setPurchasePrice] = useState("");
   const [barcode, setBarcode] = useState("");
   const [imagePath, setImagePath] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -47,8 +49,14 @@ export function FoodItemModal({
       setQuantity(String(editingItem.quantity));
       setUnit(editingItem.unit);
       setPurchaseDate(editingItem.purchase_date);
+      setMfgDate(editingItem.mfg_date || "");
       setExpiryDate(editingItem.expiry_date);
       setDateType(editingItem.date_type);
+      setPurchasePrice(
+        editingItem.purchase_price !== null && editingItem.purchase_price !== undefined
+          ? String(editingItem.purchase_price)
+          : ""
+      );
       setBarcode(editingItem.barcode || "");
       setImagePath(editingItem.image_path || null);
     } else {
@@ -57,10 +65,12 @@ export function FoodItemModal({
       setQuantity("1");
       setUnit(defaultCategory === "Medicine" ? "strip" : "pcs");
       setPurchaseDate(todayStr);
+      setMfgDate("");
       const nextWeek = new Date();
       nextWeek.setDate(nextWeek.getDate() + 5);
       setExpiryDate(nextWeek.toISOString().slice(0, 10));
       setDateType("Expiry");
+      setPurchasePrice("");
       setBarcode("");
       setImagePath(null);
     }
@@ -111,8 +121,10 @@ export function FoodItemModal({
         quantity: qtyNum,
         unit,
         purchase_date: purchaseDate,
+        mfg_date: mfgDate || null,
         expiry_date: expiryDate,
         date_type: dateType,
+        purchase_price: purchasePrice ? parseFloat(purchasePrice) : null,
         barcode: barcode.trim() || null,
         image_path: imagePath,
       };
@@ -167,37 +179,21 @@ export function FoodItemModal({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
-                Category
-              </label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full px-3.5 py-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-cream)] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              >
-                {FOOD_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
-                Date Label Type
-              </label>
-              <select
-                value={dateType}
-                onChange={(e) => setDateType(e.target.value as DateType)}
-                className="w-full px-3.5 py-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-cream)] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              >
-                <option value="Expiry">Expiry</option>
-                <option value="Use By">Use By</option>
-                <option value="Best Before">Best Before</option>
-              </select>
-            </div>
+          <div>
+            <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+              Category
+            </label>
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              className="w-full px-3.5 py-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-cream)] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            >
+              {FOOD_CATEGORIES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -257,6 +253,34 @@ export function FoodItemModal({
                 min={purchaseDate}
                 onChange={(e) => setExpiryDate(e.target.value)}
                 className="w-full px-3.5 py-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-cream)] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                MFG Date (Optional)
+              </label>
+              <input
+                type="date"
+                value={mfgDate}
+                onChange={(e) => setMfgDate(e.target.value)}
+                className="w-full px-3.5 py-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-cream)] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                Purchase Price ₹ (Optional)
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={purchasePrice}
+                onChange={(e) => setPurchasePrice(e.target.value)}
+                placeholder="e.g., 60.00"
+                className="w-full px-4 py-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-cream)] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
           </div>

@@ -214,27 +214,46 @@ def _extract_quantity_and_unit(text: str):
     return qty, unit_map.get(raw_unit, raw_unit)
 
 
-def _guess_product_name(lines: list[str]) -> str:
+def _guess_product_name(lines: list[str]) -> tuple[str, str]:
+    """
+    Guess product name from OCR lines and return (name, confidence).
+    Returns ('', 'none') if no plausible name found, or 'low'/'medium'.
+    """
     skip_words = (
         "exp", "mfg", "mfd", "pkd", "best before", "use by", "use before",
         "consume", "sell by", "valid", "batch", "mrp", "net wt", "net weight",
-        "ingredients", "fssai", "nutritional",
+        "ingredients", "fssai", "nutritional", "care", "customer", "email",
+        "contact", "complaint", "manufactured", "packed", "marketed",
     )
     for line in lines:
         clean = re.sub(r"[^A-Za-z0-9\s&'-]", " ", line).strip()
         clean = re.sub(r"\s+", " ", clean)
-        if len(clean) < 3 or len(clean) > 60:
+        if len(clean) < 4 or len(clean) > 55:
             continue
         low = clean.lower()
         if any(w in low for w in skip_words):
             continue
         words = [w for w in clean.split() if any(c.isalpha() for c in w)]
-        # Reject noisy OCR gibberish made only of tiny 1-3 letter fragments (e.g. "Se Abe Ta En Une")
+        # Reject noisy OCR gibberish made only of tiny 1-3 letter fragments
         if not words or max(len(w) for w in words) < 4:
             continue
-        if sum(c.isalpha() for c in clean) >= 4:
-            return clean.title()
-    return ""
+        alpha_count = sum(c.isalpha() for c in clean)
+        digit_count = sum(c.isdigit() for c in clean)
+        if alpha_count < 4:
+            continue
+        # Reject or downgrade batch-code-like tokens (high digit ratio or mixed alphanum codes)
+        if digit_count > 0 and digit_count >= alpha_count * 0.4:
+            continue
+        has_alnum_code = any(
+            any(c.isalpha() for c in w) and any(c.isdigit() for c in w)
+            for w in clean.split()
+        )
+        if has_alnum_code:
+            return clean.title(), "low"
+        # Clean multi-word alphabetic name is medium; single word is low
+        conf = "medium" if len(words) >= 2 and digit_count == 0 else "low"
+        return clean.title(), conf
+    return "", "none"
 
 
 def parse_ocr_text(raw_text: str) -> dict:
@@ -245,9 +264,11 @@ def parse_ocr_text(raw_text: str) -> dict:
     if not raw_text or not raw_text.strip():
         return {
             "product_name": "",
+            "name_confidence": "none",
             "mfg_date": None,
             "expiry_date": None,
             "date_type": "Expiry",
+            "candidate_dates": [],
             "quantity": None,
             "unit": None,
             "confidence": "none",
@@ -322,32 +343,36 @@ def parse_ocr_text(raw_text: str) -> dict:
             computed = base_mfg + timedelta(days=days_add)
             expiry_candidates.append((computed.isoformat(), "Best Before", "medium"))
 
-    # Global fallback: handle unaligned dates anywhere on the package using chronological order
+    # Global fallback: handle unaligned dates anywhere on the package
     if not expiry_candidates:
         today_iso = date.today().isoformat()
         all_dates = sorted(set(_extract_dates_from_fragment(raw_text)))
         if len(all_dates) >= 2:
-            # Earliest date (especially if <= today) is MFG; latest date is Expiry
             earliest = all_dates[0]
             latest = all_dates[-1]
-            if earliest not in mfg_dates and latest > earliest:
-                mfg_dates.append(earliest)
-            if latest > earliest:
-                conf = "medium" if latest >= today_iso else "low"
-                expiry_candidates.append(
-                    (latest, detected_exp_type or "Expiry", conf)
-                )
+            # Only auto-select latest when an expiry keyword (EXP/USE BY/BEST BEFORE) was actually seen
+            # or an explicit MFG/PKD keyword anchored the earlier date.
+            if detected_exp_type:
+                if earliest not in mfg_dates and latest > earliest:
+                    mfg_dates.append(earliest)
+                if latest > earliest:
+                    conf = "medium" if latest >= today_iso else "low"
+                    expiry_candidates.append((latest, detected_exp_type, conf))
+            elif mfg_dates:
+                latest_mfg = max(mfg_dates)
+                later = [d for d in all_dates if d > latest_mfg]
+                if later:
+                    conf = "medium" if later[-1] >= today_iso else "low"
+                    expiry_candidates.append((later[-1], "Expiry", conf))
+            # If neither expiry nor MFG keywords were detected, do NOT blindly pick the latest date!
         elif len(all_dates) == 1:
             only_date = all_dates[0]
-            if only_date not in mfg_dates:
-                # Future date is likely expiry; past/today date without keyword is uncertain
-                conf = "medium" if only_date > today_iso else "low"
-                expiry_candidates.append(
-                    (only_date, detected_exp_type or "Expiry", conf)
-                )
+            if only_date not in mfg_dates and detected_exp_type:
+                conf = "medium" if only_date >= today_iso else "low"
+                expiry_candidates.append((only_date, detected_exp_type, conf))
 
     chosen_expiry = None
-    chosen_type = "Expiry"
+    chosen_type = detected_exp_type or "Expiry"
     confidence = "none"
     needs_manual = True
 
@@ -360,19 +385,22 @@ def parse_ocr_text(raw_text: str) -> dict:
         needs_manual = confidence == "low"
 
     qty, unit = _extract_quantity_and_unit(raw_text)
-    product_name = _guess_product_name(lines)
+    product_name, name_confidence = _guess_product_name(lines)
 
-    message = (
-        f"Detected {chosen_type} date ({chosen_expiry}). Please review and confirm before saving."
-        if chosen_expiry and not needs_manual
-        else "Uncertain or missing expiry date. Please enter or verify the expiry date manually."
-    )
+    if chosen_expiry and not needs_manual:
+        message = f"Detected {chosen_type} date ({chosen_expiry}). Please review and confirm before saving."
+    elif len(all_global_dates) >= 2 and not chosen_expiry:
+        message = "Multiple dates detected without clear labels. Please confirm which date is the expiry date."
+    else:
+        message = "Expiry date not visible or uncertain. Turn the package around, adjust the camera, or enter it manually."
 
     return {
         "product_name": product_name,
+        "name_confidence": name_confidence,
         "mfg_date": mfg_dates[0] if mfg_dates else None,
         "expiry_date": chosen_expiry,
         "date_type": chosen_type,
+        "candidate_dates": all_global_dates,
         "quantity": qty,
         "unit": unit,
         "confidence": confidence,
@@ -543,14 +571,18 @@ def parse_barcode(raw_code: str, lookup_product: bool = True) -> dict:
 
     gtin = None
     expiry_date = None
+    mfg_date = None
     date_type = None
 
     m_gtin_paren = re.search(r"\(01\)(\d{14})", code)
+    m_mfg_paren = re.search(r"\(11\)(\d{6})", code)
     m_exp_paren = re.search(r"\(17\)(\d{6})", code)
     m_bb_paren = re.search(r"\(15\)(\d{6})", code)
 
     if m_gtin_paren:
         gtin = m_gtin_paren.group(1)
+    if m_mfg_paren:
+        mfg_date = _parse_gs1_yymmdd(m_mfg_paren.group(1))
     if m_exp_paren:
         expiry_date = _parse_gs1_yymmdd(m_exp_paren.group(1))
         date_type = "Expiry"
@@ -561,8 +593,11 @@ def parse_barcode(raw_code: str, lookup_product: bool = True) -> dict:
     if not gtin and re.match(r"^01(\d{14})", clean):
         gtin = clean[2:16]
         rest = clean[16:]
+        m_11 = re.search(r"11(\d{6})", rest)
         m_17 = re.search(r"17(\d{6})", rest)
         m_15 = re.search(r"15(\d{6})", rest)
+        if m_11 and not mfg_date:
+            mfg_date = _parse_gs1_yymmdd(m_11.group(1))
         if m_17:
             expiry_date = _parse_gs1_yymmdd(m_17.group(1))
             date_type = "Expiry"
@@ -599,9 +634,12 @@ def parse_barcode(raw_code: str, lookup_product: bool = True) -> dict:
         "format": barcode_format,
         "gtin": gtin,
         "product_name": product_name,
+        "name_confidence": "high" if product_name else "none",
+        "brand": product_info.get("brand"),
         "category": product_info.get("category"),
         "quantity": product_info.get("quantity"),
         "unit": product_info.get("unit"),
+        "mfg_date": mfg_date,
         "expiry_date": expiry_date,
         "date_type": date_type,
         "has_expiry": has_expiry,
@@ -623,7 +661,7 @@ def extract_label_with_gemini(
     prompt = (
         "Read this food or medicine package label carefully, even if slightly blurry. "
         "Extract ONLY what is visibly printed as JSON with keys: "
-        "product_name (string or null), mfg_date (YYYY-MM-DD or null), "
+        "product_name (string or null), brand (string or null), mfg_date (YYYY-MM-DD or null), "
         "expiry_date (YYYY-MM-DD or null), date_type ('Expiry' | 'Use By' | 'Best Before'), "
         "quantity (number or null), unit (string or null). "
         "Never confuse manufacturing/packed date (MFG/MFD/PKD) with expiry date. "
@@ -644,7 +682,13 @@ def extract_label_with_gemini(
         ],
         "generationConfig": {"responseMimeType": "application/json"},
     }
-    resp = requests.post(url, json=payload, timeout=15)
+    try:
+        resp = requests.post(url, json=payload, timeout=15)
+    except requests.Timeout as exc:
+        raise RuntimeError("Gemini Vision request timed out.") from exc
+
+    if resp.status_code == 429:
+        raise RuntimeError("Gemini API quota exceeded. Falling back to local OCR.")
     resp.raise_for_status()
     data = resp.json()
     raw_json = data["candidates"][0]["content"]["parts"][0]["text"]
@@ -657,9 +701,12 @@ def extract_label_with_gemini(
 
     return {
         "product_name": parsed.get("product_name") or "",
+        "name_confidence": "high" if parsed.get("product_name") else "none",
+        "brand": parsed.get("brand") or "",
         "mfg_date": parsed.get("mfg_date"),
         "expiry_date": exp,
         "date_type": dtype,
+        "candidate_dates": [exp] if exp else [],
         "quantity": parsed.get("quantity"),
         "unit": parsed.get("unit"),
         "confidence": "high" if exp else "none",

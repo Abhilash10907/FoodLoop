@@ -10,6 +10,7 @@ class User(db.Model):
     name = db.Column(db.String(120), nullable=False)
     email = db.Column(db.String(255), unique=True, nullable=False, index=True)
     profile_image = db.Column(db.String(512), nullable=True)
+    monthly_budget = db.Column(db.Float, nullable=False, default=0.0)
     created_at = db.Column(
         db.DateTime, nullable=False, default=lambda: datetime.now(timezone.utc)
     )
@@ -31,5 +32,6 @@ class User(db.Model):
             "name": self.name,
             "email": self.email,
             "profile_image": self.profile_image,
+            "monthly_budget": self.monthly_budget or 0.0,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }

@@ -14,8 +14,10 @@ import {
   Menu,
   Moon,
   Package,
-  Pill,
+  ReceiptText,
+  ScanLine,
   Sun,
+  Wallet,
   X,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
@@ -25,12 +27,14 @@ import { FoodLoopLogo } from "./FoodIllustrations";
 
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/livescan", label: "LiveScan", icon: ScanLine },
+  { href: "/receipts", label: "Receipt Scan", icon: ReceiptText },
   { href: "/inventory", label: "Inventory", icon: Package },
-  { href: "/medicine", label: "Medicine", icon: Pill },
-  { href: "/scan", label: "Scan Food", icon: Camera },
+  { href: "/scan", label: "Photo Scan", icon: Camera },
   { href: "/alerts", label: "Expiry Alerts", icon: Bell },
   { href: "/recipes", label: "Recipes", icon: ChefHat },
   { href: "/donations", label: "Donations", icon: HeartHandshake },
+  { href: "/expenses", label: "My Expenses", icon: Wallet },
   { href: "/reports", label: "Analytics", icon: BarChart3 },
 ];
 
@@ -280,7 +284,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
 
         {/* Page Content */}
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10 max-w-7xl w-full mx-auto">
+        <main className="flex-1 min-w-0 overflow-x-clip px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10 max-w-7xl w-full mx-auto">
           {children}
         </main>
 

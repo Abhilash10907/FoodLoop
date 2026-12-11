@@ -101,7 +101,7 @@ export function FloatingFoodBackdrop() {
     <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
       <motion.div
         animate={floatAnim}
-        className="absolute top-16 left-[4%] opacity-90 hidden xl:block"
+        className="absolute top-12 left-3 opacity-90 hidden 2xl:block"
       >
         <HappyAvocado className="w-16 h-16 drop-shadow-md" />
       </motion.div>
@@ -115,7 +115,7 @@ export function FloatingFoodBackdrop() {
                 transition: { duration: 6, repeat: Infinity, ease: "easeInOut", delay: 0.5 },
               }
         }
-        className="absolute top-10 right-[5%] opacity-90 hidden xl:block"
+        className="absolute top-10 right-4 opacity-90 hidden 2xl:block"
       >
         <HappyTomato className="w-14 h-14 drop-shadow-md" />
       </motion.div>
@@ -128,7 +128,7 @@ export function FloatingFoodBackdrop() {
                 transition: { duration: 5.5, repeat: Infinity, ease: "easeInOut", delay: 1 },
               }
         }
-        className="absolute bottom-6 left-[5%] opacity-90 hidden xl:block"
+        className="absolute bottom-6 left-4 opacity-90 hidden 2xl:block"
       >
         <HappyMilkCarton className="w-14 h-14 drop-shadow-md" />
       </motion.div>

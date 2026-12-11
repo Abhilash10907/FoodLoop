@@ -601,9 +601,9 @@ export default function ScanPage() {
           </button>
         </div>
 
-        <div className="grid lg:grid-cols-2 gap-6 items-start">
+        <div className="grid lg:grid-cols-2 gap-6 items-start w-full min-w-0">
           {/* Left Panel: Scanner Input */}
-          <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-soft)] p-5 shadow-xs space-y-4">
+          <div className="min-w-0 w-full rounded-3xl bg-[var(--bg-card)] border border-[var(--border-soft)] p-4 sm:p-5 shadow-xs space-y-4">
             {mode === "ocr" ? (
               <>
                 <h2 className="font-display text-xl font-bold flex items-center gap-2">
@@ -911,7 +911,7 @@ export default function ScanPage() {
           {/* Right Panel: Confirmation Form */}
           <form
             onSubmit={handleSaveItem}
-            className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-soft)] p-5 shadow-xs space-y-4"
+            className="min-w-0 w-full rounded-3xl bg-[var(--bg-card)] border border-[var(--border-soft)] p-4 sm:p-5 shadow-xs space-y-4"
           >
             <h2 className="font-display text-xl font-bold">
               2. Confirm &amp; Save Details
@@ -942,37 +942,21 @@ export default function ScanPage() {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                  Category
-                </label>
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  className="w-full px-3 py-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-cream)] text-sm"
-                >
-                  {FOOD_CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                  Date Type
-                </label>
-                <select
-                  value={dateType}
-                  onChange={(e) => setDateType(e.target.value as DateType)}
-                  className="w-full px-3 py-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-cream)] text-sm"
-                >
-                  <option value="Expiry">Expiry</option>
-                  <option value="Use By">Use By</option>
-                  <option value="Best Before">Best Before</option>
-                </select>
-              </div>
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                Category
+              </label>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="w-full px-3 py-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-cream)] text-sm"
+              >
+                {FOOD_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="grid grid-cols-2 gap-3">

@@ -41,11 +41,7 @@ export default function InventoryPage() {
         sort: sortBy,
         include_consumed: statusFilter === "consumed",
       });
-      setItems(
-        category === "All"
-          ? res.items.filter((i) => i.category !== "Medicine")
-          : res.items
-      );
+      setItems(res.items);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load inventory.");
     } finally {
@@ -78,6 +74,15 @@ export default function InventoryPage() {
   const handleMarkConsumed = async (item: FoodItem) => {
     try {
       await api.items.update(item.id, { mark_consumed: true });
+      loadItems();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update item.");
+    }
+  };
+
+  const handleConsumeOne = async (item: FoodItem) => {
+    try {
+      await api.items.update(item.id, { consumed_quantity: 1 });
       loadItems();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update item.");
@@ -250,6 +255,11 @@ export default function InventoryPage() {
                       <span className="font-semibold text-[var(--text-primary)]">
                         {item.quantity} {item.unit}
                       </span>
+                      {item.purchase_price !== null && item.purchase_price !== undefined && (
+                        <span className="ml-2 font-semibold text-emerald-700 dark:text-emerald-400">
+                          • ₹{item.purchase_price.toFixed(2)}
+                        </span>
+                      )}
                     </p>
                     <p>
                       {item.date_type}:{" "}
@@ -263,13 +273,24 @@ export default function InventoryPage() {
 
                 <div className="pt-3 border-t border-[var(--border-soft)] flex items-center justify-between gap-2">
                   {!item.is_consumed && (
-                    <button
-                      onClick={() => handleMarkConsumed(item)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-xs font-bold transition-colors"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      Consumed
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => handleMarkConsumed(item)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-xs font-bold transition-colors"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        Consumed
+                      </button>
+                      {item.quantity > 1 && (
+                        <button
+                          onClick={() => handleConsumeOne(item)}
+                          title="Use 1 unit (partial consumption)"
+                          className="px-2.5 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold transition-colors"
+                        >
+                          -1
+                        </button>
+                      )}
+                    </div>
                   )}
 
                   <div className="flex items-center gap-1.5 ml-auto">

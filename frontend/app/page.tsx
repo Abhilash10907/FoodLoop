@@ -78,28 +78,28 @@ export default function LandingPage() {
     <div className="min-h-screen flex flex-col bg-[var(--bg-cream)] text-[var(--text-primary)]">
       {/* Navbar */}
       <header className="sticky top-0 z-30 bg-[var(--bg-cream)]/85 backdrop-blur-md border-b border-[var(--border-soft)]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2.5">
-            <FoodLoopLogo className="w-9 h-9" />
-            <span className="font-display text-2xl font-bold text-emerald-900 dark:text-emerald-300">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2">
+          <Link href="/" className="flex items-center gap-2 shrink-0">
+            <FoodLoopLogo className="w-8 h-8 sm:w-9 sm:h-9" />
+            <span className="font-display text-xl sm:text-2xl font-bold text-emerald-900 dark:text-emerald-300">
               FoodLoop
             </span>
           </Link>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <button
               onClick={toggleDark}
               aria-label="Toggle theme"
-              className="p-2.5 rounded-full bg-[var(--bg-mint)] text-emerald-900 dark:text-emerald-200 hover:scale-105 transition-transform"
+              className="p-2 sm:p-2.5 rounded-full bg-[var(--bg-mint)] text-emerald-900 dark:text-emerald-200 hover:scale-105 transition-transform"
             >
               {dark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
             </button>
             <Link
               href={user ? "/dashboard" : "/login"}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-emerald-900 hover:bg-emerald-800 text-white font-semibold text-sm shadow-sm transition-all dark:bg-emerald-500 dark:text-emerald-950"
+              className="inline-flex items-center gap-1.5 px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-full bg-emerald-900 hover:bg-emerald-800 text-white font-semibold text-xs sm:text-sm shadow-sm transition-all dark:bg-emerald-500 dark:text-emerald-950 whitespace-nowrap"
             >
-              {user ? "Open Dashboard" : "Get Started"}
-              <ArrowRight className="w-4 h-4" />
+              {user ? "Dashboard" : "Get Started"}
+              <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </Link>
           </div>
         </div>
@@ -157,23 +157,23 @@ export default function LandingPage() {
               transition={{ duration: 0.5, delay: 0.1 }}
               className="relative"
             >
-              <div className="rounded-3xl bg-gradient-to-br from-emerald-100 via-mint-50 to-amber-50 dark:from-emerald-950 dark:to-emerald-900/40 p-6 sm:p-8 border border-emerald-200/80 dark:border-emerald-800 shadow-xl">
-                <div className="grid grid-cols-2 gap-4">
+              <div className="rounded-3xl bg-gradient-to-br from-emerald-100 via-mint-50 to-amber-50 dark:from-emerald-950 dark:to-emerald-900/40 p-4 sm:p-8 border border-emerald-200/80 dark:border-emerald-800 shadow-xl">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                   <div className="rounded-2xl bg-[var(--bg-card)] p-4 shadow-sm border border-[var(--border-soft)] flex flex-col items-center text-center">
-                    <HappyAvocado className="w-16 h-16 mb-2" />
+                    <HappyAvocado className="w-14 h-14 sm:w-16 sm:h-16 mb-2" />
                     <span className="font-display font-bold text-sm">Avocados</span>
                     <span className="mt-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
                       Expires in 5 days
                     </span>
                   </div>
                   <div className="rounded-2xl bg-[var(--bg-card)] p-4 shadow-sm border border-[var(--border-soft)] flex flex-col items-center text-center">
-                    <HappyTomato className="w-16 h-16 mb-2" />
+                    <HappyTomato className="w-14 h-14 sm:w-16 sm:h-16 mb-2" />
                     <span className="font-display font-bold text-sm">Fresh Tomatoes</span>
                     <span className="mt-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
                       Expires tomorrow
                     </span>
                   </div>
-                  <div className="col-span-2 rounded-2xl bg-[var(--bg-card)] p-4 shadow-sm border border-[var(--border-soft)] flex items-center justify-between gap-4">
+                  <div className="sm:col-span-2 rounded-2xl bg-[var(--bg-card)] p-4 shadow-sm border border-[var(--border-soft)] flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                       <HappyMilkCarton className="w-12 h-12 shrink-0" />
                       <div>

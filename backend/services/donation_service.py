@@ -79,8 +79,6 @@ def create_donation(user_id: int, data: dict) -> dict:
     category = (
         data.get("category") or (linked_item.category if linked_item else "Other")
     ).strip()
-    if category == "Medicine":
-        raise ValueError("Medicines cannot be listed for community food donation.")
     if category not in VALID_CATEGORIES:
         raise ValueError("Invalid category.")
 
