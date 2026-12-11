@@ -16,7 +16,7 @@ import { AppShell } from "@/components/AppShell";
 import { ExpiryBadge } from "@/components/ExpiryBadge";
 import { FoodItemModal } from "@/components/FoodItemModal";
 import { api } from "@/lib/api";
-import { FOOD_CATEGORIES, type FoodItem } from "@/lib/types";
+import { FOOD_CATEGORIES, type FoodItem, type UserPantryStaple } from "@/lib/types";
 
 export default function InventoryPage() {
   const [items, setItems] = useState<FoodItem[]>([]);
@@ -29,6 +29,20 @@ export default function InventoryPage() {
   const [editingItem, setEditingItem] = useState<FoodItem | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [staples, setStaples] = useState<UserPantryStaple[]>([]);
+  const [suggestedStaples, setSuggestedStaples] = useState<string[]>([]);
+  const [newStaple, setNewStaple] = useState("");
+  const [staplesOpen, setStaplesOpen] = useState(false);
+
+  const loadStaples = useCallback(async () => {
+    try {
+      const res = await api.items.staples();
+      setStaples(res.staples);
+      setSuggestedStaples(res.suggested_defaults);
+    } catch {
+      // ignore if offline
+    }
+  }, []);
 
   const loadItems = useCallback(async () => {
     setLoading(true);
@@ -61,6 +75,10 @@ export default function InventoryPage() {
       setSeeding(false);
     }
   };
+
+  useEffect(() => {
+    loadStaples();
+  }, [loadStaples]);
 
   useEffect(() => {
     if (!search) {
@@ -163,6 +181,8 @@ export default function InventoryPage() {
               <option value="all">All Active Statuses</option>
               <option value="fresh">Fresh</option>
               <option value="expiring_soon">Expiring Soon</option>
+              <option value="freshness_check_due">Freshness Check Due</option>
+              <option value="no_printed_expiry">No Printed Expiry</option>
               <option value="expired">Expired</option>
               <option value="consumed">Consumed</option>
             </select>
@@ -202,6 +222,109 @@ export default function InventoryPage() {
             {error}
           </div>
         )}
+
+        {/* Household Pantry Staples Manager */}
+        <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-soft)] p-4 sm:p-5 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-base font-bold text-emerald-950 dark:text-white">
+                Household Pantry Staples ({staples.filter((s) => s.is_available).length} active)
+              </h2>
+              <p className="text-xs text-[var(--text-muted)]">
+                Mark everyday staples (salt, oil, spices) you always keep on hand so recipes recognise them automatically.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStaplesOpen((o) => !o)}
+              className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-4 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+            >
+              {staplesOpen ? "Hide" : "Manage Staples"}
+            </button>
+          </div>
+
+          {staplesOpen && (
+            <div className="space-y-3 border-t border-slate-100 pt-3">
+              <div className="flex flex-wrap gap-2">
+                {suggestedStaples.map((name) => {
+                  const found = staples.find(
+                    (s) => s.name.toLowerCase() === name.toLowerCase()
+                  );
+                  const active = Boolean(found?.is_available);
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={async () => {
+                        if (found) {
+                          await api.items.toggleStaple(found.id, !found.is_available);
+                        } else {
+                          await api.items.upsertStaple(name, true);
+                        }
+                        loadStaples();
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition ${
+                        active
+                          ? "bg-emerald-700 text-white"
+                          : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                      }`}
+                    >
+                      {active && <Check className="h-3.5 w-3.5" />}
+                      {name}
+                    </button>
+                  );
+                })}
+                {staples
+                  .filter(
+                    (s) =>
+                      !suggestedStaples.some(
+                        (d) => d.toLowerCase() === s.name.toLowerCase()
+                      )
+                  )
+                  .map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={async () => {
+                        await api.items.toggleStaple(s.id, !s.is_available);
+                        loadStaples();
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition ${
+                        s.is_available
+                          ? "bg-emerald-700 text-white"
+                          : "border border-slate-200 bg-white text-slate-700"
+                      }`}
+                    >
+                      {s.is_available && <Check className="h-3.5 w-3.5" />}
+                      {s.name}
+                    </button>
+                  ))}
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newStaple}
+                  onChange={(e) => setNewStaple(e.target.value)}
+                  placeholder="Add custom staple (e.g., Hing, Soy Sauce)..."
+                  className="flex-1 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-cream)] px-3.5 py-2 text-xs outline-none focus:border-emerald-600"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!newStaple.trim()) return;
+                    await api.items.upsertStaple(newStaple.trim(), true);
+                    setNewStaple("");
+                    loadStaples();
+                  }}
+                  className="rounded-2xl bg-emerald-800 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-900"
+                >
+                  + Add Staple
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
 
         {/* Inventory List */}
         {loading ? (

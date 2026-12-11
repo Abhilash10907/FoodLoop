@@ -1,9 +1,15 @@
 from datetime import date, datetime, timedelta, timezone
 import json
 from models import db
-from models.food_item import FoodItem, VALID_CATEGORIES, VALID_DATE_TYPES
+from models.food_item import (
+    FoodItem,
+    VALID_CATEGORIES,
+    VALID_DATE_TYPES,
+    VALID_STORAGE_TYPES,
+)
+from models.recipe_cache import UserPantryStaple
 from models.activity import ActivityLog
-from services.expiry_service import compute_expiry_info
+from services.expiry_service import compute_expiry_info, suggest_freshness_reminder
 from utils.validators import parse_iso_date, parse_positive_float
 
 
@@ -46,7 +52,11 @@ def list_items(
     items = query.all()
     enriched = []
     for item in items:
-        info = compute_expiry_info(item.expiry_date)
+        info = compute_expiry_info(
+            item.expiry_date,
+            freshness_reminder_date=item.freshness_reminder_date,
+            has_printed_expiry=item.has_printed_expiry,
+        )
         if status and status != "all":
             if status == "consumed" and item.consumed_at is None:
                 continue
@@ -82,11 +92,38 @@ def create_item(user_id: int, data: dict) -> dict:
     quantity = parse_positive_float(data.get("quantity", 1), "quantity")
     unit = (data.get("unit") or "pcs").strip() or "pcs"
 
-    purchase_date = parse_iso_date(data.get("purchase_date"), "purchase_date")
-    expiry_date = parse_iso_date(data.get("expiry_date"), "expiry_date")
+    purchase_date = (
+        parse_iso_date(data.get("purchase_date"), "purchase_date")
+        if data.get("purchase_date")
+        else date.today()
+    )
 
-    if expiry_date < purchase_date:
-        raise ValueError("Expiry date cannot be earlier than purchase date.")
+    has_printed_expiry = bool(data.get("has_printed_expiry", True))
+    raw_expiry = data.get("expiry_date")
+    if not raw_expiry:
+        has_printed_expiry = False
+        expiry_date = None
+    else:
+        expiry_date = parse_iso_date(raw_expiry, "expiry_date")
+        if expiry_date < purchase_date:
+            raise ValueError("Expiry date cannot be earlier than purchase date.")
+
+    storage_type = (data.get("storage_type") or "Room Temperature").strip()
+    if storage_type not in VALID_STORAGE_TYPES:
+        storage_type = "Room Temperature"
+
+    raw_reminder = data.get("freshness_reminder_date")
+    if raw_reminder:
+        freshness_reminder_date = parse_iso_date(raw_reminder, "freshness_reminder_date")
+    elif not has_printed_expiry and data.get("auto_suggest_freshness"):
+        freshness_reminder_date = suggest_freshness_reminder(
+            name=name,
+            category=category,
+            storage_type=storage_type,
+            purchase_date=purchase_date,
+        )
+    else:
+        freshness_reminder_date = None
 
     date_type = (data.get("date_type") or "Expiry").strip()
     if date_type not in VALID_DATE_TYPES:
@@ -133,6 +170,9 @@ def create_item(user_id: int, data: dict) -> dict:
         purchase_date=purchase_date,
         mfg_date=mfg_date,
         expiry_date=expiry_date,
+        has_printed_expiry=has_printed_expiry,
+        freshness_reminder_date=freshness_reminder_date,
+        storage_type=storage_type,
         date_type=date_type,
         brand=brand,
         barcode=barcode,
@@ -144,16 +184,31 @@ def create_item(user_id: int, data: dict) -> dict:
         image_path=image_path,
     )
     db.session.add(item)
+    detail_label = (
+        f"{date_type}: {expiry_date.isoformat()}"
+        if expiry_date
+        else (
+            f"No Printed Expiry • Check by {freshness_reminder_date.isoformat()}"
+            if freshness_reminder_date
+            else "No Printed Expiry"
+        )
+    )
     log_activity(
         user_id=user_id,
         action="added",
         item_name=name,
         category=category,
         quantity=quantity,
-        details=f"Added {quantity} {unit} ({date_type}: {expiry_date.isoformat()})",
+        details=f"Added {quantity} {unit} ({detail_label})",
     )
     db.session.commit()
-    return item.to_dict(expiry_info=compute_expiry_info(item.expiry_date))
+    return item.to_dict(
+        expiry_info=compute_expiry_info(
+            item.expiry_date,
+            freshness_reminder_date=item.freshness_reminder_date,
+            has_printed_expiry=item.has_printed_expiry,
+        )
+    )
 
 
 def get_item_for_user(item_id: int, user_id: int) -> FoodItem:
@@ -216,10 +271,10 @@ def update_item(item_id: int, user_id: int, data: dict) -> dict:
     )
     new_expiry = (
         parse_iso_date(data["expiry_date"], "expiry_date")
-        if "expiry_date" in data
-        else item.expiry_date
+        if data.get("expiry_date")
+        else (None if "expiry_date" in data else item.expiry_date)
     )
-    if new_expiry < new_purchase:
+    if new_expiry is not None and new_expiry < new_purchase:
         raise ValueError("Expiry date cannot be earlier than purchase date.")
     item.purchase_date = new_purchase
     item.expiry_date = new_expiry
@@ -279,8 +334,26 @@ def update_item(item_id: int, user_id: int, data: dict) -> dict:
             details=f"Updated {item.name}",
         )
 
+    if "storage_type" in data and data["storage_type"] in VALID_STORAGE_TYPES:
+        item.storage_type = data["storage_type"]
+    if "has_printed_expiry" in data:
+        item.has_printed_expiry = bool(data["has_printed_expiry"])
+        if not item.has_printed_expiry and not data.get("expiry_date"):
+            item.expiry_date = None
+    if "freshness_reminder_date" in data:
+        raw_rem = data["freshness_reminder_date"]
+        item.freshness_reminder_date = (
+            parse_iso_date(raw_rem, "freshness_reminder_date") if raw_rem else None
+        )
+
     db.session.commit()
-    return item.to_dict(expiry_info=compute_expiry_info(item.expiry_date))
+    return item.to_dict(
+        expiry_info=compute_expiry_info(
+            item.expiry_date,
+            freshness_reminder_date=item.freshness_reminder_date,
+            has_printed_expiry=item.has_printed_expiry,
+        )
+    )
 
 
 def delete_item(item_id: int, user_id: int):
@@ -334,3 +407,65 @@ def seed_demo_items(user_id: int) -> list[dict]:
         created.append(item)
     db.session.commit()
     return [i.to_dict(expiry_info=compute_expiry_info(i.expiry_date)) for i in created]
+
+
+DEFAULT_HOUSEHOLD_STAPLES = [
+    "Salt",
+    "Cooking Oil",
+    "Turmeric Powder",
+    "Red Chilli Powder",
+    "Cumin Seeds",
+    "Coriander Powder",
+    "Garam Masala",
+    "Mustard Seeds",
+    "Black Pepper",
+    "Ghee",
+]
+
+
+def list_staples(user_id: int) -> list[dict]:
+    rows = (
+        UserPantryStaple.query.filter_by(user_id=user_id)
+        .order_by(UserPantryStaple.name.asc())
+        .all()
+    )
+    return [r.to_dict() for r in rows]
+
+
+def upsert_staple(user_id: int, name: str, is_available: bool = True) -> dict:
+    clean = (name or "").strip()
+    if not clean:
+        raise ValueError("Staple name is required.")
+    existing = UserPantryStaple.query.filter(
+        UserPantryStaple.user_id == user_id,
+        UserPantryStaple.name.ilike(clean),
+    ).first()
+    if existing:
+        existing.is_available = bool(is_available)
+        db.session.commit()
+        return existing.to_dict()
+    row = UserPantryStaple(
+        user_id=user_id,
+        name=clean,
+        is_available=bool(is_available),
+    )
+    db.session.add(row)
+    db.session.commit()
+    return row.to_dict()
+
+
+def toggle_staple(staple_id: int, user_id: int, is_available: bool) -> dict:
+    row = UserPantryStaple.query.filter_by(id=staple_id, user_id=user_id).first()
+    if not row:
+        raise LookupError("Pantry staple not found.")
+    row.is_available = bool(is_available)
+    db.session.commit()
+    return row.to_dict()
+
+
+def delete_staple(staple_id: int, user_id: int) -> None:
+    row = UserPantryStaple.query.filter_by(id=staple_id, user_id=user_id).first()
+    if not row:
+        raise LookupError("Pantry staple not found.")
+    db.session.delete(row)
+    db.session.commit()

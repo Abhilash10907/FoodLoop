@@ -137,13 +137,48 @@ FoodLoop can send your urgent expiry alerts directly to your signed-in Gmail add
 
 ### Backend Unit & Integration Tests
 ```bash
+### Backend Tests
+```bash
 cd backend
 pytest -v
 ```
 
-### Frontend Lint & Production Build
+### Frontend Typecheck, Lint & Production Build
 ```bash
 cd frontend
+npx tsc --noEmit
 npm run lint
 npm run build
 ```
+
+---
+
+## Recipe Discovery Architecture (Local First → TheMealDB → Gemini Last)
+
+FoodLoop's recipe discovery engine is designed to maximise recipe variety while keeping AI operating costs near zero:
+
+1. **Priority 1 — Local FoodLoop Database**: Searches curated local recipes with verified nutrition, beginner-friendly instructions, and FoodLoop pantry/expiry matching. No external calls are made when local results satisfy the search.
+2. **Priority 2 — TheMealDB Free API (`THEMEALDB_API_KEY=1`)**: When local recipes do not match (e.g., *Tacos*, *Pasta*, *Pizza*), FoodLoop queries official TheMealDB v1 endpoints (`search.php`, `filter.php`, `lookup.php`) and hydrates full ingredients and instructions. External recipes are marked with their source attribution (`TheMealDB`) and never fabricate nutritional values (`nutrition_verified=False`).
+   - *Developer Key Note*: `THEMEALDB_API_KEY=1` is TheMealDB's free developer/educational test key. For production workloads, replace `THEMEALDB_API_KEY` in `backend/.env` with a legitimate TheMealDB supporter key without changing any code.
+3. **Priority 3 — Gemini AI Fallback (Last Resort)**: Invoked only when neither local recipes nor TheMealDB can satisfy a custom request. Every AI-generated recipe is visibly labelled **AI-generated recipe** and cached so identical queries do not consume extra quota.
+
+### Persistent Caching & Database Tables
+- `cached_recipes` & `cached_searches`: Caches TheMealDB lookups, search results, and AI-generated recipes in SQLite with configurable TTL (`THEMEALDB_CACHE_TTL_HOURS`, default `24`) and unique `(source, external_id)` constraints to prevent duplicates.
+- `saved_recipes`: Stores user-specific favourite recipes with ownership checks.
+- `ai_usage_records`: Tracks persistent per-user and global Gemini usage by feature (`recipe`, `cooking_chat`, `vision`).
+
+### Gemini Quota & Usage Controls (`backend/.env`)
+Configure conservative safety limits in `backend/.env`:
+- `GEMINI_ENABLED=true`
+- `GEMINI_MODEL=gemini-2.5-flash`
+- `GEMINI_RECIPE_DAILY_USER_LIMIT=3`
+- `GEMINI_COOKING_DAILY_USER_LIMIT=5`
+- `GEMINI_VISION_DAILY_USER_LIMIT=5`
+- `GEMINI_GLOBAL_DAILY_LIMIT=100`
+- `GEMINI_REQUESTS_PER_MINUTE_LIMIT=10`
+
+When any limit or upstream HTTP `429` is hit, FoodLoop pauses Gemini calls until reset and continues serving local and TheMealDB searches normally.
+
+### Troubleshooting
+- **AI features return quota/unavailable messages**: Verify `GEMINI_API_KEY` and `GEMINI_ENABLED=true` in `backend/.env`, or wait for the daily UTC reset. Local and TheMealDB searches continue working.
+- **TheMealDB unreachable**: Cached recipes and searches in SQLite remain available offline.

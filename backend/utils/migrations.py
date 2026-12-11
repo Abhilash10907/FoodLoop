@@ -23,3 +23,6 @@ def run_migrations(engine):
         _ensure_column(conn, "food_items", "receipt_id", "INTEGER")
         _ensure_column(conn, "food_items", "receipt_item_id", "INTEGER")
         _ensure_column(conn, "food_items", "field_sources", "TEXT")
+        _ensure_column(conn, "food_items", "has_printed_expiry", "BOOLEAN NOT NULL DEFAULT 1")
+        _ensure_column(conn, "food_items", "freshness_reminder_date", "DATE")
+        _ensure_column(conn, "food_items", "storage_type", "VARCHAR(32) NOT NULL DEFAULT 'Room Temperature'")

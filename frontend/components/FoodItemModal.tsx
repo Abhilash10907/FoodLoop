@@ -5,9 +5,11 @@ import { Loader2, Upload, X } from "lucide-react";
 import { api } from "@/lib/api";
 import {
   FOOD_CATEGORIES,
+  FOOD_STORAGE_TYPES,
   FOOD_UNITS,
   type DateType,
   type FoodItem,
+  type StorageType,
 } from "@/lib/types";
 
 interface FoodItemModalProps {
@@ -32,7 +34,11 @@ export function FoodItemModal({
   const [quantity, setQuantity] = useState<string>("1");
   const [unit, setUnit] = useState<string>("pcs");
   const [purchaseDate, setPurchaseDate] = useState(todayStr);
+  const [hasPrintedExpiry, setHasPrintedExpiry] = useState(true);
   const [expiryDate, setExpiryDate] = useState(todayStr);
+  const [freshnessReminderDate, setFreshnessReminderDate] = useState("");
+  const [storageType, setStorageType] = useState<StorageType>("Room Temperature");
+  const [suggestingFreshness, setSuggestingFreshness] = useState(false);
   const [mfgDate, setMfgDate] = useState("");
   const [dateType, setDateType] = useState<DateType>("Expiry");
   const [purchasePrice, setPurchasePrice] = useState("");
@@ -50,7 +56,10 @@ export function FoodItemModal({
       setUnit(editingItem.unit);
       setPurchaseDate(editingItem.purchase_date);
       setMfgDate(editingItem.mfg_date || "");
-      setExpiryDate(editingItem.expiry_date);
+      setHasPrintedExpiry(editingItem.has_printed_expiry !== false && Boolean(editingItem.expiry_date));
+      setExpiryDate(editingItem.expiry_date || "");
+      setFreshnessReminderDate(editingItem.freshness_reminder_date || "");
+      setStorageType(editingItem.storage_type || "Room Temperature");
       setDateType(editingItem.date_type);
       setPurchasePrice(
         editingItem.purchase_price !== null && editingItem.purchase_price !== undefined
@@ -66,9 +75,12 @@ export function FoodItemModal({
       setUnit(defaultCategory === "Medicine" ? "strip" : "pcs");
       setPurchaseDate(todayStr);
       setMfgDate("");
+      setHasPrintedExpiry(true);
       const nextWeek = new Date();
       nextWeek.setDate(nextWeek.getDate() + 5);
       setExpiryDate(nextWeek.toISOString().slice(0, 10));
+      setFreshnessReminderDate("");
+      setStorageType("Room Temperature");
       setDateType("Expiry");
       setPurchasePrice("");
       setBarcode("");
@@ -108,7 +120,11 @@ export function FoodItemModal({
       setError("Quantity must be greater than zero.");
       return;
     }
-    if (expiryDate < purchaseDate) {
+    if (hasPrintedExpiry && !expiryDate) {
+      setError("Please enter the printed expiry date or uncheck 'Has printed expiry date'.");
+      return;
+    }
+    if (hasPrintedExpiry && expiryDate && expiryDate < purchaseDate) {
       setError("Expiry date cannot be earlier than purchase date.");
       return;
     }
@@ -122,7 +138,10 @@ export function FoodItemModal({
         unit,
         purchase_date: purchaseDate,
         mfg_date: mfgDate || null,
-        expiry_date: expiryDate,
+        has_printed_expiry: hasPrintedExpiry,
+        expiry_date: hasPrintedExpiry && expiryDate ? expiryDate : null,
+        freshness_reminder_date: !hasPrintedExpiry && freshnessReminderDate ? freshnessReminderDate : null,
+        storage_type: storageType,
         date_type: dateType,
         purchase_price: purchasePrice ? parseFloat(purchasePrice) : null,
         barcode: barcode.trim() || null,
@@ -244,7 +263,36 @@ export function FoodItemModal({
             </div>
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
-                Expiry Date *
+                Storage Type
+              </label>
+              <select
+                value={storageType}
+                onChange={(e) => setStorageType(e.target.value as StorageType)}
+                className="w-full px-3.5 py-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-cream)] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              >
+                {FOOD_STORAGE_TYPES.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2.5 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-cream)] px-4 py-3 text-xs font-bold text-emerald-950 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={hasPrintedExpiry}
+              onChange={(e) => setHasPrintedExpiry(e.target.checked)}
+              className="h-4 w-4 rounded border-emerald-400 text-emerald-700"
+            />
+            This item has a printed expiry / use-by date (uncheck for fresh produce, rice, or loose spices)
+          </label>
+
+          {hasPrintedExpiry ? (
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                Printed Expiry Date *
               </label>
               <input
                 type="date"
@@ -255,7 +303,46 @@ export function FoodItemModal({
                 className="w-full px-3.5 py-3 rounded-2xl border border-[var(--border-soft)] bg-[var(--bg-cream)] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
-          </div>
+          ) : (
+            <div className="space-y-2 rounded-2xl border border-sky-200 bg-sky-50/70 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-bold uppercase tracking-wider text-sky-900">
+                  Estimated Freshness Reminder (Optional)
+                </label>
+                <button
+                  type="button"
+                  disabled={suggestingFreshness || !name.trim()}
+                  onClick={async () => {
+                    setSuggestingFreshness(true);
+                    try {
+                      const res = await api.items.suggestFreshness({
+                        name: name.trim(),
+                        category,
+                        storage_type: storageType,
+                        purchase_date: purchaseDate,
+                      });
+                      setFreshnessReminderDate(res.suggested_date || "");
+                    } finally {
+                      setSuggestingFreshness(false);
+                    }
+                  }}
+                  className="rounded-full bg-sky-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-sky-800 disabled:opacity-50"
+                >
+                  {suggestingFreshness ? "Suggesting..." : "Suggest Estimate"}
+                </button>
+              </div>
+              <input
+                type="date"
+                value={freshnessReminderDate}
+                min={purchaseDate}
+                onChange={(e) => setFreshnessReminderDate(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-2xl border border-sky-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
+              />
+              <p className="text-[11px] text-sky-800">
+                Estimates remind you to check freshness—they never mark food as officially expired.
+              </p>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <div>

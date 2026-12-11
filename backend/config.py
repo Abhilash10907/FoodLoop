@@ -29,8 +29,19 @@ class Config:
     SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "").strip()
     SMTP_FROM_NAME = os.environ.get("SMTP_FROM_NAME", "FoodLoop Alerts").strip()
 
-    # Optional Gemini API key for Vision AI fallback on blurry product labels
+    # Recipe Discovery & External APIs
+    THEMEALDB_API_KEY = os.environ.get("THEMEALDB_API_KEY", "1").strip() or "1"
+    THEMEALDB_CACHE_TTL_HOURS = int(os.environ.get("THEMEALDB_CACHE_TTL_HOURS", "24"))
+
+    # Optional Gemini API key & usage controls
     GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+    GEMINI_ENABLED = os.environ.get("GEMINI_ENABLED", "true").strip().lower() == "true"
+    GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+    GEMINI_RECIPE_DAILY_USER_LIMIT = int(os.environ.get("GEMINI_RECIPE_DAILY_USER_LIMIT", "3"))
+    GEMINI_COOKING_DAILY_USER_LIMIT = int(os.environ.get("GEMINI_COOKING_DAILY_USER_LIMIT", "5"))
+    GEMINI_VISION_DAILY_USER_LIMIT = int(os.environ.get("GEMINI_VISION_DAILY_USER_LIMIT", "5"))
+    GEMINI_GLOBAL_DAILY_LIMIT = int(os.environ.get("GEMINI_GLOBAL_DAILY_LIMIT", "100"))
+    GEMINI_REQUESTS_PER_MINUTE_LIMIT = int(os.environ.get("GEMINI_REQUESTS_PER_MINUTE_LIMIT", "10"))
 
     SESSION_COOKIE_NAME = "foodloop_session"
     SESSION_COOKIE_HTTPONLY = True

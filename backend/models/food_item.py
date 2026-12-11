@@ -15,6 +15,7 @@ VALID_CATEGORIES = [
 ]
 
 VALID_DATE_TYPES = ["Expiry", "Use By", "Best Before"]
+VALID_STORAGE_TYPES = ["Room Temperature", "Refrigerator", "Freezer"]
 
 
 class FoodItem(db.Model):
@@ -31,7 +32,10 @@ class FoodItem(db.Model):
     unit = db.Column(db.String(32), nullable=False, default="pcs")
     purchase_date = db.Column(db.Date, nullable=False)
     mfg_date = db.Column(db.Date, nullable=True)
-    expiry_date = db.Column(db.Date, nullable=False, index=True)
+    expiry_date = db.Column(db.Date, nullable=True, index=True)
+    has_printed_expiry = db.Column(db.Boolean, nullable=False, default=True)
+    freshness_reminder_date = db.Column(db.Date, nullable=True, index=True)
+    storage_type = db.Column(db.String(32), nullable=False, default="Room Temperature")
     date_type = db.Column(db.String(32), nullable=False, default="Expiry")
     brand = db.Column(db.String(120), nullable=True)
     barcode = db.Column(db.String(64), nullable=True)
@@ -79,6 +83,11 @@ class FoodItem(db.Model):
             "expiry_date": self.expiry_date.isoformat()
             if self.expiry_date
             else None,
+            "has_printed_expiry": bool(self.has_printed_expiry),
+            "freshness_reminder_date": self.freshness_reminder_date.isoformat()
+            if self.freshness_reminder_date
+            else None,
+            "storage_type": self.storage_type or "Room Temperature",
             "date_type": self.date_type,
             "brand": self.brand,
             "barcode": self.barcode,

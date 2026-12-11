@@ -1,5 +1,19 @@
-export type ExpiryStatus = "fresh" | "expiring_soon" | "expired";
+export type StorageType = "Room Temperature" | "Refrigerator" | "Freezer";
+
+export type ExpiryStatus =
+  | "fresh"
+  | "expiring_soon"
+  | "expired"
+  | "no_printed_expiry"
+  | "freshness_check_due";
+
 export type DateType = "Expiry" | "Use By" | "Best Before";
+
+export const FOOD_STORAGE_TYPES: StorageType[] = [
+  "Room Temperature",
+  "Refrigerator",
+  "Freezer",
+];
 
 export const FOOD_CATEGORIES = [
   "Dairy",
@@ -44,7 +58,10 @@ export interface FoodItem {
   unit: string;
   purchase_date: string;
   mfg_date?: string | null;
-  expiry_date: string;
+  expiry_date: string | null;
+  has_printed_expiry?: boolean;
+  freshness_reminder_date?: string | null;
+  storage_type?: StorageType;
   date_type: DateType;
   barcode: string | null;
   purchase_price?: number | null;
@@ -56,11 +73,21 @@ export interface FoodItem {
   consumed_at: string | null;
   is_consumed: boolean;
   days_remaining: number;
+  freshness_days_remaining?: number | null;
+  freshness_due?: boolean;
   expiry_status: ExpiryStatus;
   expiry_label: string;
-  badge_color: "green" | "amber" | "red";
+  badge_color: "green" | "amber" | "red" | "blue" | "slate";
   created_at: string | null;
   updated_at: string | null;
+}
+
+export interface UserPantryStaple {
+  id: number;
+  user_id: number;
+  name: string;
+  is_available: boolean;
+  created_at: string | null;
 }
 
 export interface AlertsResponse {
@@ -75,27 +102,129 @@ export interface AlertsResponse {
   threshold_days: number;
 }
 
+export interface DetailedIngredient {
+  name: string;
+  quantity: number;
+  unit: string;
+  group?: "required" | "staple" | "optional";
+  in_pantry: boolean;
+  expiring_soon: boolean;
+  freshness_due?: boolean;
+  from_staples?: boolean;
+}
+
+export interface DetailedStep {
+  step_number: number;
+  title: string;
+  instruction: string;
+  timer_seconds: number | null;
+  timer_label: string | null;
+}
+
+export interface MatchedInventoryItem {
+  id: number;
+  name: string;
+  quantity: number;
+  unit: string;
+  expiry_status: ExpiryStatus;
+  expiry_label: string;
+  ingredient_key: string;
+}
+
 export interface Recipe {
   id: string;
   name: string;
+  description?: string;
+  category?: string;
   prep_time: string;
+  prep_minutes?: number;
+  cook_time?: string;
+  cook_minutes?: number;
+  total_time?: string;
   difficulty: string;
   cuisine: string;
   servings: number;
   dietary_type?: "veg" | "egg" | "non_veg";
   high_protein?: boolean;
   protein_grams?: number;
+  calories?: number;
+  carbs_grams?: number;
+  fat_grams?: number;
+  fiber_grams?: number;
+  nutrition_tags?: string[];
+  image_url?: string;
+  equipment?: string[];
+  prep_requirements?: string[];
+  cooking_tips?: string[];
+  common_mistakes?: string[];
+  serving_suggestions?: string[];
   emoji: string;
   color: string;
   ingredients: string[];
+  detailed_ingredients?: DetailedIngredient[];
   steps: string[];
+  detailed_steps?: DetailedStep[];
   matched_ingredients: string[];
+  matched_inventory_items?: MatchedInventoryItem[];
   expiring_ingredients: string[];
+  freshness_due_ingredients?: string[];
+  freshness_due_count?: number;
+  incomplete_ingredients?: boolean;
   missing_ingredients: string[];
   missing_count?: number;
   match_score: number;
   expiring_count: number;
   source?: string;
+  source_url?: string | null;
+  youtube_url?: string | null;
+  is_ai_generated?: boolean;
+  nutrition_verified?: boolean;
+}
+
+export interface SavedRecipe {
+  id: number;
+  recipe_id: string;
+  source: string;
+  recipe_name: string;
+  image_url?: string | null;
+  recipe_snapshot?: Recipe | null;
+  created_at: string | null;
+}
+
+export interface CookingTimerState {
+  id: string;
+  label: string;
+  duration_seconds: number;
+  remaining_seconds: number;
+  running: boolean;
+  updated_at: number;
+  target_end_ms?: number | null;
+}
+
+export interface CookingSession {
+  id: number;
+  recipe_id: string;
+  recipe_name: string;
+  recipe_snapshot?: Recipe | null;
+  current_step: number;
+  completed_steps: number[];
+  checked_ingredients: string[];
+  servings: number;
+  timers_state: CookingTimerState[];
+  status: "active" | "completed" | "abandoned";
+  started_at: string | null;
+  completed_at: string | null;
+  updated_at: string | null;
+}
+
+export interface ShoppingListItem {
+  id: number;
+  name: string;
+  quantity: number;
+  unit: string;
+  recipe_id: string | null;
+  purchased: boolean;
+  created_at: string | null;
 }
 
 export interface DonationRequest {

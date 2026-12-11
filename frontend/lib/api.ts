@@ -1,6 +1,8 @@
 import type {
   AlertsResponse,
   BarcodeParseResult,
+  CookingSession,
+  CookingTimerState,
   Donation,
   ExpensesResponse,
   FoodItem,
@@ -8,6 +10,7 @@ import type {
   Receipt,
   ReceiptMatchCandidate,
   Recipe,
+  ShoppingListItem,
   StatsResponse,
   User,
 } from "./types";
@@ -102,8 +105,12 @@ export const api = {
       unit: string;
       purchase_date: string;
       mfg_date?: string | null;
-      expiry_date: string;
-      date_type: string;
+      expiry_date?: string | null;
+      has_printed_expiry?: boolean;
+      freshness_reminder_date?: string | null;
+      storage_type?: string;
+      auto_suggest_freshness?: boolean;
+      date_type?: string;
       barcode?: string | null;
       purchase_price?: number | null;
       unit_price?: number | null;
@@ -116,6 +123,44 @@ export const api = {
         method: "POST",
         body: JSON.stringify(payload),
       }),
+    suggestFreshness: (params: {
+      name: string;
+      category: string;
+      storage_type: string;
+      purchase_date?: string;
+    }) => {
+      const qs = new URLSearchParams({
+        name: params.name,
+        category: params.category,
+        storage_type: params.storage_type,
+      });
+      if (params.purchase_date) qs.set("purchase_date", params.purchase_date);
+      return request<{ suggested_date: string | null; is_estimate: boolean }>(
+        `/api/items/suggest-freshness?${qs.toString()}`
+      );
+    },
+    staples: () =>
+      request<{
+        staples: import("./types").UserPantryStaple[];
+        suggested_defaults: string[];
+      }>("/api/items/staples"),
+    upsertStaple: (name: string, is_available = true) =>
+      request<{ staple: import("./types").UserPantryStaple }>("/api/items/staples", {
+        method: "POST",
+        body: JSON.stringify({ name, is_available }),
+      }),
+    toggleStaple: (id: number, is_available: boolean) =>
+      request<{ staple: import("./types").UserPantryStaple }>(
+        `/api/items/staples/${id}`,
+        {
+          method: "PUT",
+          body: JSON.stringify({ is_available }),
+        }
+      ),
+    deleteStaple: (id: number) =>
+      request<{ message: string }>(`/api/items/staples/${id}`, {
+        method: "DELETE",
+      }),
     createBatch: (
       items: Array<{
         name: string;
@@ -125,7 +170,10 @@ export const api = {
         unit: string;
         purchase_date: string;
         mfg_date?: string | null;
-        expiry_date: string;
+        expiry_date: string | null;
+        has_printed_expiry?: boolean;
+        freshness_reminder_date?: string | null;
+        storage_type?: string;
         date_type: string;
         barcode?: string | null;
         purchase_price?: number | null;
@@ -153,7 +201,10 @@ export const api = {
         unit: string;
         purchase_date: string;
         mfg_date: string | null;
-        expiry_date: string;
+        expiry_date: string | null;
+        has_printed_expiry?: boolean;
+        freshness_reminder_date?: string | null;
+        storage_type?: string;
         date_type: string;
         barcode: string | null;
         purchase_price: number | null;
@@ -193,17 +244,76 @@ export const api = {
       dietary?: string;
       protein_max?: boolean;
       mode?: string;
+      search?: string;
+      category?: string;
+      categories?: string[];
+      cuisine?: string;
+      difficulty?: string;
+      difficulties?: string[];
+      nutrition?: string[];
+      max_prep_minutes?: number;
     }) => {
       const qs = new URLSearchParams();
       if (params?.dietary && params.dietary !== "all")
         qs.set("dietary", params.dietary);
       if (params?.protein_max) qs.set("protein_max", "true");
       if (params?.mode) qs.set("mode", params.mode);
+      if (params?.search) qs.set("search", params.search);
+      if (params?.categories && params.categories.length > 0) {
+        qs.set("categories", params.categories.join(","));
+      } else if (params?.category && params.category !== "All") {
+        qs.set("category", params.category);
+      }
+      if (params?.cuisine && params.cuisine !== "All")
+        qs.set("cuisine", params.cuisine);
+      if (params?.difficulties && params.difficulties.length > 0) {
+        qs.set("difficulties", params.difficulties.join(","));
+      } else if (params?.difficulty && params.difficulty !== "All") {
+        qs.set("difficulty", params.difficulty);
+      }
+      if (params?.nutrition && params.nutrition.length > 0) {
+        qs.set("nutrition", params.nutrition.join(","));
+      }
+      if (params?.max_prep_minutes)
+        qs.set("max_prep_minutes", String(params.max_prep_minutes));
       const q = qs.toString();
-      return request<{ recipes: Recipe[]; count: number }>(
-        `/api/recipes${q ? `?${q}` : ""}`
-      );
+      return request<{
+        recipes: Recipe[];
+        count: number;
+        closest_alternatives?: Recipe[];
+        sources_used?: string[];
+        limited_results_note?: string | null;
+        ai_fallback_available?: boolean;
+        query_interpretation?: {
+          max_minutes: number | null;
+          category: string | null;
+          dietary: string | null;
+          nutrition: string[];
+          difficulty: string | null;
+          keywords: string[];
+        } | null;
+      }>(`/api/recipes${q ? `?${q}` : ""}`);
     },
+    getById: (id: string) => request<{ recipe: Recipe }>(`/api/recipes/${id}`),
+    savedList: () => request<{ saved: import("./types").SavedRecipe[] }>("/api/recipes/saved"),
+    saveFavorite: (payload: {
+      recipe_id: string;
+      recipe_name: string;
+      source?: string;
+      image_url?: string;
+      recipe_snapshot?: Recipe;
+    }) =>
+      request<{ saved: import("./types").SavedRecipe; message: string }>(
+        "/api/recipes/saved",
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+        }
+      ),
+    removeFavorite: (recipeId: string) =>
+      request<{ message: string }>(`/api/recipes/saved/${encodeURIComponent(recipeId)}`, {
+        method: "DELETE",
+      }),
     ask: (payload: {
       query: string;
       dietary?: string;
@@ -212,6 +322,95 @@ export const api = {
       request<{ recipe: Recipe }>("/api/recipes/ask", {
         method: "POST",
         body: JSON.stringify(payload),
+      }),
+    chat: (payload: {
+      message: string;
+      recipe_name?: string;
+      current_step?: string;
+      ingredients?: string[];
+      image?: File | null;
+    }) => {
+      const formData = new FormData();
+      formData.append("message", payload.message);
+      if (payload.recipe_name) formData.append("recipe_name", payload.recipe_name);
+      if (payload.current_step) formData.append("current_step", payload.current_step);
+      if (payload.ingredients?.length) {
+        formData.append("ingredients", payload.ingredients.join(", "));
+      }
+      if (payload.image) formData.append("image", payload.image);
+      return request<{ reply: string; used_vision: boolean }>(
+        "/api/recipes/chat",
+        {
+          method: "POST",
+          body: formData,
+        }
+      );
+    },
+    getSessions: () =>
+      request<{
+        active_session: CookingSession | null;
+        history: CookingSession[];
+        shopping_list: ShoppingListItem[];
+      }>("/api/recipes/sessions"),
+    startSession: (payload: {
+      recipe_id: string;
+      recipe_name: string;
+      recipe_snapshot?: Recipe;
+      servings?: number;
+      current_step?: number;
+    }) =>
+      request<{ session: CookingSession }>("/api/recipes/sessions", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    updateSession: (
+      sessionId: number,
+      payload: Partial<{
+        current_step: number;
+        completed_steps: number[];
+        checked_ingredients: string[];
+        servings: number;
+        timers_state: CookingTimerState[];
+        status: "active" | "completed" | "abandoned";
+      }>
+    ) =>
+      request<{ session: CookingSession }>(`/api/recipes/sessions/${sessionId}`, {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      }),
+    finishSession: (
+      sessionId: number,
+      used_items: Array<{ item_id: number; quantity_used: number }>
+    ) =>
+      request<{ session: CookingSession; message: string }>(
+        `/api/recipes/sessions/${sessionId}/finish`,
+        {
+          method: "POST",
+          body: JSON.stringify({ used_items }),
+        }
+      ),
+    addShoppingItems: (
+      items: Array<{ name: string; quantity?: number; unit?: string }>,
+      recipe_id?: string
+    ) =>
+      request<{ items: ShoppingListItem[]; message: string }>(
+        "/api/recipes/shopping-list",
+        {
+          method: "POST",
+          body: JSON.stringify({ items, recipe_id }),
+        }
+      ),
+    toggleShoppingItem: (itemId: number, purchased: boolean) =>
+      request<{ item: ShoppingListItem }>(
+        `/api/recipes/shopping-list/${itemId}`,
+        {
+          method: "PUT",
+          body: JSON.stringify({ purchased }),
+        }
+      ),
+    deleteShoppingItem: (itemId: number) =>
+      request<{ message: string }>(`/api/recipes/shopping-list/${itemId}`, {
+        method: "DELETE",
       }),
   },
   donations: {
