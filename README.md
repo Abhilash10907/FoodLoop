@@ -7,6 +7,7 @@ Track expiry dates, scan product labels & barcodes, discover recipes using expir
 
 ## 1. Project Architecture
 
+
 ```text
 FoodLoop/
 ├── frontend/                  # Next.js (App Router), React, TypeScript, Tailwind CSS
