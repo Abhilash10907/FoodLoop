@@ -94,11 +94,23 @@ def test_ocr_never_confuses_mfg_with_expiry():
     assert unaligned["expiry_date"] == "2026-12-20"
     assert unaligned["needs_manual_expiry"] is False
 
-    # Multiple unlabelled dates must NOT blindly select the latest date
-    unlabelled = parse_ocr_text("Fresh Paneer\n10/12/2026\n25/12/2026")
-    assert unlabelled["expiry_date"] is None
-    assert unlabelled["needs_manual_expiry"] is True
-    assert unlabelled["candidate_dates"] == ["2026-12-10", "2026-12-25"]
+    # Unlabelled dates: smaller date becomes mfg_date and larger date automatically becomes expiry_date
+    unlabelled = parse_ocr_text("Parle G Biscuits\n10/12/2026\n25/12/2026")
+    assert unlabelled["mfg_date"] == "2026-12-10"
+    assert unlabelled["expiry_date"] == "2026-12-25"
+    assert unlabelled["needs_manual_expiry"] is False
+
+    # Space-separated inkjet biscuit packet dates without EXP/MFG words
+    inkjet = parse_ocr_text("Britannia Good Day\n12 08 26\n11 05 27")
+    assert inkjet["mfg_date"] == "2026-08-12"
+    assert inkjet["expiry_date"] == "2027-05-11"
+    assert inkjet["needs_manual_expiry"] is False
+
+    # Dropped slashes on colored cream EXP box + padding lines
+    dropped = parse_ocr_text("MFG DATE\n08122026\nEXP DATE\n---\n---\n15122026")
+    assert dropped["mfg_date"] == "2026-12-08"
+    assert dropped["expiry_date"] == "2026-12-15"
+    assert dropped["needs_manual_expiry"] is False
 
     # Preserves Best Before vs Use By vs Expiry and rejects batch codes as confident names
     bb = parse_ocr_text("B Pk18H60086\nBEST BEFORE 28/12/2026")
@@ -934,3 +946,85 @@ def test_manual_pantry_freshness_staples_and_indian_ingredients(client):
     # Tomato quantity untouched
     t_after = client.get(f"/api/items/{tomato['id']}", headers=auth_headers(client.token1))
     assert t_after.get_json()["item"]["quantity"] == 6
+
+
+def test_code128_barcodes_and_demo_pdf_label_sheet(client):
+    import io
+    import zlib
+
+    # 1. Code 128 text barcode decoding (product name embedded directly in barcode)
+    bc_res = client.post(
+        "/api/scan/barcode",
+        json={"code": "AMUL TONED MILK"},
+        headers=auth_headers(client.token1),
+    )
+    assert bc_res.status_code == 200
+    bc_data = bc_res.get_json()
+    assert bc_data["format"] == "CODE_128"
+    assert bc_data["product_name"] == "Amul Toned Milk"
+    assert bc_data["name_confidence"] == "high"
+    assert bc_data["brand"] == "Amul"
+    assert bc_data["category"] == "Dairy"
+
+    # 2. Single label OCR matching the attached PDF layout
+    ocr_res = client.post(
+        "/api/scan/ocr-text",
+        json={
+            "text": (
+                "01 Amul Toned Milk\n"
+                "PACK SIZE: 1 L | BATCH: FL-MK-2608\n"
+                "MFG DATE\n08/12/2026\n"
+                "EXP DATE\n15/12/2026\n"
+                "PRODUCT NAME BARCODE CODE 128\n"
+                "DECODED TEXT: AMUL TONED MILK"
+            )
+        },
+        headers=auth_headers(client.token1),
+    )
+    assert ocr_res.status_code == 200
+    ocr_data = ocr_res.get_json()
+    assert ocr_data["product_name"] == "Amul Toned Milk"
+    assert ocr_data["mfg_date"] == "2026-12-08"
+    assert ocr_data["expiry_date"] == "2026-12-15"
+    assert ocr_data["quantity"] == 1.0
+    assert ocr_data["unit"] == "L"
+
+    # 3. Full 12-label FlateDecode PDF matching the attached FoodLoop Demo Labels PDF
+    demo_lines = [
+        "FOODLOOP | LIVESCAN DEMO LABELS",
+        "01 Amul Toned Milk", "PACK SIZE: 1 L | BATCH: FL-MK-2608", "MFG DATE", "08/12/2026", "EXP DATE", "15/12/2026", "DECODED TEXT: AMUL TONED MILK",
+        "02 Britannia Brown Bread", "PACK SIZE: 400 g | BATCH: FL-BR-2610", "MFG DATE", "10/12/2026", "EXP DATE", "14/12/2026", "DECODED TEXT: BRITANNIA BROWN BREAD",
+        "03 Aashirvaad Whole Wheat Atta", "PACK SIZE: 5 kg | BATCH: FL-AT-2601", "MFG DATE", "01/12/2026", "EXP DATE", "30/05/2027", "DECODED TEXT: AASHIRVAAD ATTA",
+        "04 Tata Iodized Salt", "PACK SIZE: 1 kg | BATCH: FL-SA-2611", "MFG DATE", "15/11/2026", "EXP DATE", "14/11/2028", "DECODED TEXT: TATA SALT",
+        "05 MDH Garam Masala", "PACK SIZE: 100 g | BATCH: FL-GM-2620", "MFG DATE", "20/10/2026", "EXP DATE", "19/10/2027", "DECODED TEXT: MDH GARAM MASALA",
+        "06 MAGGI 2-Minute Noodles", "PACK SIZE: 70 g | BATCH: FL-MN-2605", "MFG DATE", "05/12/2026", "EXP DATE", "04/09/2027", "DECODED TEXT: MAGGI 2 MINUTE NOODLES",
+        "07 Mother Dairy Paneer", "PACK SIZE: 200 g | BATCH: FL-PN-2609", "MFG DATE", "09/12/2026", "EXP DATE", "16/12/2026", "DECODED TEXT: MOTHER DAIRY PANEER",
+        "08 Parle-G Biscuits", "PACK SIZE: 200 g | BATCH: FL-PG-2625", "MFG DATE", "25/11/2026", "EXP DATE", "24/08/2027", "DECODED TEXT: PARLE G BISCUITS",
+        "09 Fortune Sunflower Oil", "PACK SIZE: 1 L | BATCH: FL-OI-2618", "MFG DATE", "18/11/2026", "EXP DATE", "17/11/2027", "DECODED TEXT: FORTUNE SUNFLOWER OIL",
+        "10 Tata Sampann Toor Dal", "PACK SIZE: 1 kg | BATCH: FL-TD-2602", "MFG DATE", "02/12/2026", "EXP DATE", "01/12/2027", "DECODED TEXT: TATA SAMPANN TOOR DAL",
+        "11 Kissan Mixed Fruit Jam", "PACK SIZE: 500 g | BATCH: FL-JM-2612", "MFG DATE", "12/10/2026", "EXP DATE", "11/10/2027", "DECODED TEXT: KISSAN MIXED FRUIT JAM",
+        "12 Haldiram's Aloo Bhujia", "PACK SIZE: 200 g | BATCH: FL-BH-2628", "MFG DATE", "28/11/2026", "EXP DATE", "27/05/2027", "DECODED TEXT: HALDIRAMS ALOO BHUJIA",
+    ]
+    ops = "\n".join(f"({ln.replace('(', '').replace(')', '')}) Tj" for ln in demo_lines)
+    compressed = zlib.compress(f"BT\n{ops}\nET".encode("latin-1"))
+    fake_pdf = b"%PDF-1.4\n1 0 obj\n<< /Length " + str(len(compressed)).encode() + b" /Filter /FlateDecode >>\nstream\n" + compressed + b"\nendstream\nendobj\n%%EOF"
+
+    sheet_res = client.post(
+        "/api/scan/label-sheet",
+        data={"file": (io.BytesIO(fake_pdf), "demo_labels.pdf", "application/pdf")},
+        content_type="multipart/form-data",
+        headers=auth_headers(client.token1),
+    )
+    assert sheet_res.status_code == 200
+    items = sheet_res.get_json()["items"]
+    assert len(items) == 12
+    by_name = {it["product_name"]: it for it in items}
+    assert by_name["Amul Toned Milk"]["mfg_date"] == "2026-12-08"
+    assert by_name["Amul Toned Milk"]["expiry_date"] == "2026-12-15"
+    assert by_name["Amul Toned Milk"]["quantity"] == 1.0
+    assert by_name["Amul Toned Milk"]["unit"] == "L"
+    assert by_name["Britannia Brown Bread"]["expiry_date"] == "2026-12-14"
+    assert by_name["Aashirvaad Whole Wheat Atta"]["expiry_date"] == "2027-05-30"
+    assert by_name["Tata Iodized Salt"]["expiry_date"] == "2028-11-14"
+    assert by_name["Mother Dairy Paneer"]["expiry_date"] == "2026-12-16"
+    assert by_name["Haldiram's Aloo Bhujia"]["expiry_date"] == "2027-05-27"

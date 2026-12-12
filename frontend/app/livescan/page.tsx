@@ -19,6 +19,7 @@ import {
   Square,
   SwitchCamera,
   Trash2,
+  Upload,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { api } from "@/lib/api";
@@ -41,6 +42,9 @@ export default function LiveScanPage() {
   const streamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const lastSigRef = useRef<Uint8Array | null>(null);
+  const staticSkipRef = useRef(0);
+  const sheetInputRef = useRef<HTMLInputElement | null>(null);
+  const ocrWorkerRef = useRef<{ recognize: (img: string | HTMLCanvasElement) => Promise<{ data: { text: string } }>; terminate: () => Promise<unknown> } | null>(null);
   const processingFrameRef = useRef(false);
   const cooldownRef = useRef<Map<string, number>>(new Map());
   const detectionsRef = useRef<LiveDetection[]>([]);
@@ -57,8 +61,15 @@ export default function LiveScanPage() {
   const [aiAssistEnabled, setAiAssistEnabled] = useState(true);
 
   const [detections, setDetections] = useState<LiveDetection[]>([]);
+  const [activeTargetId, setActiveTargetId] = useState<string | null>(null);
   const [savingAll, setSavingAll] = useState(false);
+  const [uploadingSheet, setUploadingSheet] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+
+  const setActiveTarget = useCallback((id: string | null) => {
+    activeTargetIdRef.current = id;
+    setActiveTargetId(id);
+  }, []);
 
   useEffect(() => {
     detectionsRef.current = detections;
@@ -71,6 +82,14 @@ export default function LiveScanPage() {
       .catch(() => {});
   }, []);
 
+  const getOcrWorker = useCallback(async () => {
+    if (ocrWorkerRef.current) return ocrWorkerRef.current;
+    const { createWorker } = await import("tesseract.js");
+    const worker = await createWorker("eng");
+    ocrWorkerRef.current = worker;
+    return worker;
+  }, []);
+
   const stopCamera = useCallback(() => {
     if (timerRef.current) {
       clearInterval(timerRef.current);
@@ -79,6 +98,10 @@ export default function LiveScanPage() {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
+    }
+    if (ocrWorkerRef.current) {
+      ocrWorkerRef.current.terminate().catch(() => {});
+      ocrWorkerRef.current = null;
     }
     setCameraActive(false);
     setPaused(false);
@@ -119,45 +142,6 @@ export default function LiveScanPage() {
       sum += Math.abs(a[i] - b[i]);
     }
     return sum / a.length;
-  };
-
-  const sharpenCanvasToDataUrl = (
-    srcCanvas: HTMLCanvasElement
-  ): string => {
-    const w = srcCanvas.width;
-    const h = srcCanvas.height;
-    const work = document.createElement("canvas");
-    work.width = w;
-    work.height = h;
-    const ctx = work.getContext("2d");
-    if (!ctx) return srcCanvas.toDataURL("image/jpeg", 0.85);
-    ctx.drawImage(srcCanvas, 0, 0);
-    const imgData = ctx.getImageData(0, 0, w, h);
-    const px = imgData.data;
-    const gray = new Float32Array(w * h);
-    for (let i = 0; i < w * h; i++) {
-      const idx = i * 4;
-      const lum = 0.299 * px[idx] + 0.587 * px[idx + 1] + 0.114 * px[idx + 2];
-      gray[i] = Math.max(0, Math.min(255, lum * 1.25 - 32));
-    }
-    for (let y = 1; y < h - 1; y++) {
-      for (let x = 1; x < w - 1; x++) {
-        const p = y * w + x;
-        const val = Math.max(
-          0,
-          Math.min(
-            255,
-            5 * gray[p] - gray[p - 1] - gray[p + 1] - gray[p - w] - gray[p + w]
-          )
-        );
-        const idx = p * 4;
-        px[idx] = val;
-        px[idx + 1] = val;
-        px[idx + 2] = val;
-      }
-    }
-    ctx.putImageData(imgData, 0, 0);
-    return work.toDataURL("image/png");
   };
 
   // Cross-verify detections against pending receipts whenever detections change
@@ -211,6 +195,96 @@ export default function LiveScanPage() {
       .catch(() => {});
   }, [detections]);
 
+  const decodeBarcodeFromCanvas = async (
+    canvas: HTMLCanvasElement
+  ): Promise<string> => {
+    // 1. Try native browser BarcodeDetector first (very reliable for Code 128, EAN-13, QR)
+    try {
+      const BD = (
+        window as unknown as {
+          BarcodeDetector?: new (opts?: { formats?: string[] }) => {
+            detect: (src: CanvasImageSource) => Promise<Array<{ rawValue?: string }>>;
+          };
+        }
+      ).BarcodeDetector;
+      if (BD) {
+        const detector = new BD({
+          formats: ["code_128", "ean_13", "ean_8", "upc_a", "upc_e", "qr_code", "code_39"],
+        });
+        const hits = await detector.detect(canvas);
+        const val = hits?.find((h) => h.rawValue?.trim())?.rawValue?.trim();
+        if (val) return val;
+      }
+    } catch {
+      // Fallback to ZXing
+    }
+
+    // 2. ZXing multi-pass (full frame -> center horizontal band -> contrast PNG)
+    try {
+      const { BrowserMultiFormatReader } = await import("@zxing/browser");
+      const reader = new BrowserMultiFormatReader();
+      try {
+        const hit = reader.decodeFromCanvas(canvas);
+        if (hit?.getText()) return hit.getText().trim();
+      } catch {
+        // Try center horizontal crop where user holds barcode
+        const cw = Math.round(canvas.width * 0.78);
+        const ch = Math.round(canvas.height * 0.55);
+        const crop = document.createElement("canvas");
+        crop.width = cw;
+        crop.height = ch;
+        const cctx = crop.getContext("2d");
+        if (cctx) {
+          cctx.drawImage(
+            canvas,
+            Math.round((canvas.width - cw) / 2),
+            Math.round((canvas.height - ch) / 2),
+            cw,
+            ch,
+            0,
+            0,
+            cw,
+            ch
+          );
+          try {
+            const hitCrop = reader.decodeFromCanvas(crop);
+            if (hitCrop?.getText()) return hitCrop.getText().trim();
+          } catch {
+            // ignore
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return "";
+  };
+
+  const buildHighContrastOcrCanvas = (
+    srcCanvas: HTMLCanvasElement
+  ): HTMLCanvasElement => {
+    const w = srcCanvas.width;
+    const h = srcCanvas.height;
+    const out = document.createElement("canvas");
+    out.width = w;
+    out.height = h;
+    const octx = out.getContext("2d");
+    if (!octx) return srcCanvas;
+    octx.drawImage(srcCanvas, 0, 0);
+    const img = octx.getImageData(0, 0, w, h);
+    const px = img.data;
+    for (let i = 0; i < px.length; i += 4) {
+      const lum = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+      // Clean linear contrast stretch: turns brown/green-on-cream text into crisp dark-on-white without edge ringing
+      const stretched = Math.max(0, Math.min(255, Math.round((lum - 55) * 1.45)));
+      px[i] = stretched;
+      px[i + 1] = stretched;
+      px[i + 2] = stretched;
+    }
+    octx.putImageData(img, 0, 0);
+    return out;
+  };
+
   const analyzeCurrentFrame = useCallback(async () => {
     if (!videoRef.current || processingFrameRef.current || paused) return;
     const video = videoRef.current;
@@ -228,15 +302,20 @@ export default function LiveScanPage() {
       if (!ctx) return;
       ctx.drawImage(video, 0, 0, w, h);
 
-      // Skip identical or nearly identical static frames
+      // Detect scene changes: if camera moved significantly elsewhere, shift target to new product
       const sig = computeSignature(ctx, w, h);
-      if (lastSigRef.current && frameDiff(lastSigRef.current, sig) < 3.5) {
+      const diff = lastSigRef.current ? frameDiff(lastSigRef.current, sig) : 999;
+      if (diff >= 18) {
+        setActiveTarget(null);
+      }
+      if (diff < 1.8 && staticSkipRef.current < 1) {
+        staticSkipRef.current += 1;
         return;
       }
+      staticSkipRef.current = 0;
       lastSigRef.current = sig;
 
-      setScanStateLabel("Analyzing frame...");
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+      setScanStateLabel("Scanning...");
       const blob = await new Promise<Blob | null>((resolve) =>
         canvas.toBlob(resolve, "image/jpeg", 0.85)
       );
@@ -248,93 +327,112 @@ export default function LiveScanPage() {
       let barcodeMeta: Record<string, unknown> = {};
       let barcodeSkippedByCooldown = false;
 
-      // 1. Barcode / QR scan on frame (prioritised for product identification)
-      try {
-        const { BrowserMultiFormatReader } = await import("@zxing/browser");
-        const reader = new BrowserMultiFormatReader();
-        const hit = await reader.decodeFromImageUrl(dataUrl);
-        if (hit) {
-          foundCode = hit.getText();
-          const existingForBarcode = detectionsRef.current.find(
-            (d) => d.barcode === foundCode
-          );
-          const needsEnrich = Boolean(
-            existingForBarcode &&
-              (!existingForBarcode.name || !existingForBarcode.expiry_date)
-          );
+      // 1. Barcode / QR scan on frame (Code 128, EAN-13, UPC-A, GS1, QR)
+      foundCode = await decodeBarcodeFromCanvas(canvas);
+      if (foundCode) {
+        const existingForBarcode = detectionsRef.current.find(
+          (d) => d.barcode === foundCode
+        );
+        const needsEnrich = Boolean(
+          existingForBarcode &&
+            (!existingForBarcode.name || !existingForBarcode.expiry_date)
+        );
 
-          if (
-            shouldSkipByCooldown(
-              cooldownRef.current,
-              `bc:${foundCode}`,
-              Date.now(),
-              5000,
-              false
-            )
-          ) {
-            barcodeSkippedByCooldown = true;
-            if (!needsEnrich) {
-              setScanStateLabel(`Already scanned (${existingForBarcode?.name || foundCode})`);
-              return;
-            }
-          } else {
-            setScanStateLabel(`Barcode detected: ${foundCode}`);
-            const bRes = await api.scan.parseBarcode(foundCode);
-            barcodeMeta = {
-              barcode: bRes.gtin || bRes.raw_code,
-              name: bRes.product_name || "",
-              name_confidence: bRes.name_confidence || (bRes.product_name ? "high" : "none"),
-              brand: bRes.brand || "",
-              category: bRes.category || "Other",
-              quantity: bRes.quantity || 1,
-              unit: bRes.unit || "pcs",
-              mfg_date: bRes.mfg_date || "",
-              expiry_date: bRes.expiry_date || "",
-              date_type: bRes.date_type || "Expiry",
-              confidence_note: bRes.expiry_date ? bRes.message : EXPIRY_NOT_VISIBLE_MSG,
-              field_sources: {
-                ...(bRes.product_name ? { name: "Barcode Database" } : {}),
-                ...(bRes.expiry_date ? { expiry_date: "GS1 Barcode" } : {}),
-              },
-            };
+        if (
+          shouldSkipByCooldown(
+            cooldownRef.current,
+            `bc:${foundCode}`,
+            Date.now(),
+            5000,
+            needsEnrich
+          )
+        ) {
+          barcodeSkippedByCooldown = true;
+          if (!needsEnrich) {
+            setScanStateLabel(`Already scanned (${existingForBarcode?.name || foundCode})`);
+            return;
           }
+        } else {
+          setScanStateLabel(`Barcode detected: ${foundCode}`);
+          const bRes = await api.scan.parseBarcode(foundCode);
+          barcodeMeta = {
+            barcode: bRes.gtin || bRes.raw_code,
+            name: bRes.product_name || "",
+            name_confidence: bRes.name_confidence || (bRes.product_name ? "high" : "none"),
+            brand: bRes.brand || "",
+            category: bRes.category || "Other",
+            quantity: bRes.quantity || 1,
+            unit: bRes.unit || "pcs",
+            mfg_date: bRes.mfg_date || "",
+            expiry_date: bRes.expiry_date || "",
+            date_type: bRes.date_type || "Expiry",
+            confidence_note: bRes.expiry_date ? bRes.message : EXPIRY_NOT_VISIBLE_MSG,
+            field_sources: {
+              ...(bRes.product_name ? { name: "Barcode" } : {}),
+              ...(bRes.expiry_date ? { expiry_date: "GS1 Barcode" } : {}),
+            },
+          };
         }
-      } catch {
-        // No barcode in this frame
       }
 
-      // 2. Client-side Tesseract OCR on sharpened frame
-      const sharpUrl = sharpenCanvasToDataUrl(canvas);
-      const Tesseract = (await import("tesseract.js")).default;
-      const ocrRes = await Tesseract.recognize(sharpUrl, "eng");
-      const rawText = ocrRes.data.text || "";
+      // 2. Fast persistent Tesseract OCR pass with non-destructive contrast boost for colored EXP boxes
       let parsedOcr = null;
-      if (rawText.trim().length >= 4) {
-        parsedOcr = await api.scan.parseOcrText(rawText);
+      if (!(barcodeMeta.name && barcodeMeta.expiry_date)) {
+        const worker = await getOcrWorker();
+        const ocrCanvas = buildHighContrastOcrCanvas(canvas);
+        const ocrRes = await worker.recognize(ocrCanvas);
+        const rawText = ocrRes.data.text || "";
+        if (rawText.trim().length >= 4) {
+          parsedOcr = await api.scan.parseOcrText(rawText);
+        }
       }
 
-      // 3. Selective Gemini Vision fallback ONLY if OCR is uncertain and AI Assist is enabled
+      // 3. Selective Gemini Vision fallback if EITHER expiry is missing/uncertain OR name is missing/low-confidence
+      const ocrNeedsExpiry = (!parsedOcr || parsedOcr.needs_manual_expiry) && !barcodeMeta.expiry_date;
+      const ocrNeedsName =
+        !barcodeMeta.name &&
+        (!parsedOcr ||
+          !parsedOcr.product_name ||
+          parsedOcr.name_confidence === "low" ||
+          parsedOcr.name_confidence === "none");
+
       if (
         visionConfigured &&
         aiAssistEnabled &&
         snapFile &&
-        (!parsedOcr || parsedOcr.needs_manual_expiry) &&
-        !barcodeMeta.expiry_date
+        (ocrNeedsExpiry || ocrNeedsName)
       ) {
         if (
           !shouldSkipByCooldown(
             cooldownRef.current,
             "gemini_vision",
             Date.now(),
-            4000,
+            3500,
             false
           )
         ) {
           try {
-            setScanStateLabel("Using AI Vision for difficult label...");
+            setScanStateLabel("Reading label with AI Vision...");
             const vRes = await api.scan.visionScan(snapFile);
             if (vRes.expiry_date || vRes.product_name) {
-              parsedOcr = vRes;
+              parsedOcr = {
+                ...(parsedOcr || vRes),
+                product_name: vRes.product_name || parsedOcr?.product_name || "",
+                name_confidence: vRes.product_name
+                  ? "high"
+                  : parsedOcr?.name_confidence || "none",
+                mfg_date: vRes.mfg_date || parsedOcr?.mfg_date || null,
+                expiry_date: vRes.expiry_date || parsedOcr?.expiry_date || null,
+                date_type: vRes.expiry_date
+                  ? vRes.date_type
+                  : parsedOcr?.date_type || "Expiry",
+                needs_manual_expiry: vRes.expiry_date
+                  ? false
+                  : parsedOcr?.needs_manual_expiry ?? true,
+                message: vRes.expiry_date
+                  ? vRes.message
+                  : parsedOcr?.message || vRes.message,
+              };
             }
           } catch {
             // Quota or network fallback cleanly ignored
@@ -346,7 +444,7 @@ export default function LiveScanPage() {
       const hasUsefulOcr = Boolean(
         parsedOcr &&
           (parsedOcr.expiry_date ||
-            parsedOcr.product_name ||
+            (parsedOcr.product_name && parsedOcr.name_confidence !== "low") ||
             parsedOcr.mfg_date ||
             (parsedOcr.candidate_dates && parsedOcr.candidate_dates.length > 0))
       );
@@ -368,6 +466,21 @@ export default function LiveScanPage() {
         const mergedMfg =
           (barcodeMeta.mfg_date as string) || parsedOcr?.mfg_date || "";
 
+        // If a brand new barcode was detected while previous active product was already identified,
+        // unlock activeTargetIdRef so the new product gets its own card.
+        const prevActive = detectionsRef.current.find(
+          (d) => d.id === activeTargetIdRef.current
+        );
+        if (
+          prevActive &&
+          prevActive.status === "identified" &&
+          foundCode &&
+          prevActive.barcode !== foundCode
+        ) {
+          setActiveTarget(null);
+        }
+
+        let updatedTarget: LiveDetection | undefined;
         setDetections((prev) => {
           const { list, matchedId } = mergeDetection(prev, {
             barcode: (barcodeMeta.barcode as string) || foundCode || "",
@@ -399,22 +512,29 @@ export default function LiveScanPage() {
             snapshotFile: snapFile,
             active_target_id: activeTargetIdRef.current,
           });
-          activeTargetIdRef.current = matchedId;
+          setActiveTarget(matchedId);
+          updatedTarget = list.find((d) => d.id === matchedId);
           return list;
         });
 
-        setScanStateLabel(
-          mergedExp
-            ? `Identified: ${mergedName || "Product"} (Exp: ${mergedExp})`
-            : `${mergedName || "Product"} detected — turn package to show expiry date`
-        );
+        const finalName = updatedTarget?.name || (mergedNameConf !== "low" ? mergedName : "");
+        const finalExp = updatedTarget?.expiry_date || mergedExp;
+        if (finalName && finalExp) {
+          setScanStateLabel(`✓ Ready: ${finalName} (Exp: ${finalExp}) — Move to next product!`);
+        } else if (finalName && !finalExp) {
+          setScanStateLabel(`Got "${finalName}" — turn package to show EXP / Use By date`);
+        } else if (!finalName && finalExp) {
+          setScanStateLabel(`Got expiry (${finalExp}) — show front label or barcode for product name`);
+        } else {
+          setScanStateLabel("Waiting for product name & expiry date...");
+        }
       } else {
-        setScanStateLabel("Point camera steadily at barcode or expiry label...");
+        setScanStateLabel("Waiting for product name & expiry date — hold label steady...");
       }
     } finally {
       processingFrameRef.current = false;
     }
-  }, [paused, visionConfigured, aiAssistEnabled]);
+  }, [paused, visionConfigured, aiAssistEnabled, setActiveTarget, getOcrWorker]);
 
   const startCamera = async (targetFacing: "environment" | "user" = facingMode) => {
     stopCamera();
@@ -431,7 +551,8 @@ export default function LiveScanPage() {
       streamRef.current = stream;
       setCameraActive(true);
       setPaused(false);
-      setScanStateLabel("Scanning groceries live...");
+      setScanStateLabel("Warming up scanner...");
+      getOcrWorker().catch(() => {});
 
       const track = stream.getVideoTracks()[0];
       const caps = track?.getCapabilities?.() as MediaTrackCapabilities & {
@@ -447,7 +568,7 @@ export default function LiveScanPage() {
 
       timerRef.current = setInterval(() => {
         analyzeCurrentFrame();
-      }, 1500);
+      }, 850);
     } catch {
       setCameraError(
         "Camera access was denied or unavailable. You can still add items manually below."
@@ -595,14 +716,92 @@ export default function LiveScanPage() {
       confidence_note: EXPIRY_NOT_VISIBLE_MSG,
       field_sources: { name: "Manual", expiry_date: "Manual" },
     });
-    activeTargetIdRef.current = matchedId;
+    setActiveTarget(matchedId);
     setDetections(list);
   };
 
+  const handleLabelSheetUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || uploadingSheet) return;
+    setUploadingSheet(true);
+    setCameraError(null);
+    setSaveMessage(null);
+    setScanStateLabel(`Scanning ${file.name}...`);
+
+    try {
+      let ocrText = "";
+      if (file.type.startsWith("image/")) {
+        try {
+          const url = URL.createObjectURL(file);
+          const Tesseract = (await import("tesseract.js")).default;
+          const res = await Tesseract.recognize(url, "eng");
+          URL.revokeObjectURL(url);
+          ocrText = res.data.text || "";
+        } catch {
+          // ignore client OCR error and let backend handle it
+        }
+      }
+
+      const res = await api.scan.labelSheet(file, ocrText);
+      if (!res.items || res.items.length === 0) {
+        setCameraError(
+          "Could not extract labels from that file. Make sure it is a clear label photo or text PDF."
+        );
+        setScanStateLabel("No labels detected in file");
+        return;
+      }
+
+      setDetections((prev) => {
+        let nextList = [...prev];
+        for (const it of res.items) {
+          const merged = mergeDetection(nextList, {
+            name: it.product_name,
+            name_confidence: it.name_confidence || "high",
+            brand: it.brand || "",
+            category: it.category || "Other",
+            quantity: it.quantity || 1,
+            unit: it.unit || "pcs",
+            mfg_date: it.mfg_date || "",
+            expiry_date: it.expiry_date || "",
+            date_type: it.date_type || "Expiry",
+            barcode: it.barcode || "",
+            force_new_batch: true,
+            confidence_note: it.expiry_date
+              ? `Extracted ${it.date_type || "Expiry"} (${it.expiry_date}) from ${file.name}`
+              : EXPIRY_NOT_VISIBLE_MSG,
+            field_sources: {
+              name: "Label Sheet",
+              ...(it.expiry_date ? { expiry_date: "Label Sheet" } : {}),
+            },
+          });
+          nextList = merged.list;
+        }
+        return nextList;
+      });
+      setActiveTarget(null);
+      setScanStateLabel(`Extracted ${res.items.length} product(s) from ${file.name}!`);
+      setSaveMessage(
+        `Scanned ${res.items.length} product(s) automatically from ${file.name}. Review and click "Add Ready Items to Inventory".`
+      );
+    } catch (err) {
+      setCameraError(
+        err instanceof Error ? err.message : "Failed to scan uploaded label sheet."
+      );
+    } finally {
+      setUploadingSheet(false);
+    }
+  };
+
   const readyItems = detections.filter(
-    (d) => Boolean(d.name.trim()) && Boolean(d.expiry_date)
+    (d) =>
+      Boolean(d.name.trim()) &&
+      d.name_confidence !== "low" &&
+      d.name_confidence !== "none" &&
+      Boolean(d.expiry_date)
   );
   const pendingItemsCount = detections.length - readyItems.length;
+  const activeDetection = detections.find((d) => d.id === activeTargetId) || null;
 
   const handleConfirmReady = async () => {
     if (savingAll || readyItems.length === 0) return;
@@ -711,13 +910,35 @@ export default function LiveScanPage() {
               Point your rear camera at groceries to continuously detect barcodes, product names, and expiry dates—then confirm everything together.
             </p>
           </div>
-          <button
-            onClick={addManualRow}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[var(--bg-mint)] text-emerald-900 font-bold text-sm"
-          >
-            <Plus className="w-4 h-4" />
-            Add Manual Entry
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <input
+              ref={sheetInputRef}
+              type="file"
+              accept="application/pdf,image/*"
+              onChange={handleLabelSheetUpload}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => sheetInputRef.current?.click()}
+              disabled={uploadingSheet}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-sm disabled:opacity-60"
+            >
+              {uploadingSheet ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Upload className="w-4 h-4" />
+              )}
+              {uploadingSheet ? "Scanning File..." : "Scan PDF / Image"}
+            </button>
+            <button
+              onClick={addManualRow}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[var(--bg-mint)] text-emerald-900 font-bold text-sm"
+            >
+              <Plus className="w-4 h-4" />
+              Add Manual Entry
+            </button>
+          </div>
         </div>
 
         <div className="grid lg:grid-cols-5 gap-6 items-start w-full min-w-0">
@@ -813,6 +1034,60 @@ export default function LiveScanPage() {
                 </>
               )}
             </div>
+
+            {/* Guided Sequential Product Status Banner */}
+            {cameraActive && activeDetection && (
+              <div
+                className={`rounded-2xl border p-3.5 text-xs space-y-2 ${
+                  activeDetection.status === "identified"
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-950"
+                    : "border-amber-300 bg-amber-50 text-amber-950"
+                }`}
+              >
+                {activeDetection.status === "identified" ? (
+                  <>
+                    <div className="flex items-center gap-2 font-bold">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                      <span>
+                        Captured: {activeDetection.name} (Exp: {activeDetection.expiry_date})
+                      </span>
+                    </div>
+                    <p className="opacity-85">
+                      You can now move to the next product!
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTarget(null);
+                        lastSigRef.current = null;
+                        setScanStateLabel("Ready! Point camera at your next product...");
+                      }}
+                      className="w-full rounded-xl bg-emerald-700 py-2 font-bold text-white hover:bg-emerald-800"
+                    >
+                      Scan Next Product
+                    </button>
+                  </>
+                ) : (
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                    <div>
+                      <p className="font-bold">
+                        {!activeDetection.name.trim()
+                          ? "Waiting for product name..."
+                          : !activeDetection.expiry_date
+                          ? `Got "${activeDetection.name}" — waiting for expiry date...`
+                          : "Confirm product details"}
+                      </p>
+                      <p className="opacity-85">
+                        {!activeDetection.name.trim()
+                          ? "Show the front label or barcode so FoodLoop can identify the product."
+                          : "Turn the package around to show the EXP / Use By / Best Before date."}
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {visionConfigured && (
               <label className="flex items-center justify-between p-3 rounded-2xl bg-[var(--bg-mint)]/50 text-xs font-semibold cursor-pointer">

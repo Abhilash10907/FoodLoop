@@ -514,6 +514,29 @@ export const api = {
         body: formData,
       });
     },
+    labelSheet: (file: File, ocrText = "") => {
+      const formData = new FormData();
+      formData.append("file", file);
+      if (ocrText) formData.append("ocr_text", ocrText);
+      return request<{
+        items: Array<{
+          product_name: string;
+          name_confidence: "high" | "medium" | "low" | "none";
+          brand: string;
+          category: string;
+          quantity: number;
+          unit: string;
+          mfg_date: string;
+          expiry_date: string;
+          date_type: "Expiry" | "Use By" | "Best Before";
+          barcode: string;
+        }>;
+        count: number;
+      }>("/api/scan/label-sheet", {
+        method: "POST",
+        body: formData,
+      });
+    },
   },
   receipts: {
     list: () => request<{ receipts: Receipt[]; count: number }>("/api/receipts"),

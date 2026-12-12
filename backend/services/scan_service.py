@@ -114,7 +114,7 @@ def _extract_dates_from_fragment(fragment: str) -> list[str]:
         if d:
             found.append(d.isoformat())
 
-    # 2. DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY, DD/MM/YY, DD MM YYYY (consistent separator via \2)
+    # 2. DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY, DD/MM/YY, DD MM YYYY, DD MM YY
     for m in re.finditer(r"\b(\d{1,2})([-/. ])(\d{1,2})\2(\d{2,4})\b", normalized):
         day, month, yr = int(m.group(1)), int(m.group(3)), int(m.group(4))
         if day > 12:
@@ -127,9 +127,35 @@ def _extract_dates_from_fragment(fragment: str) -> list[str]:
         if d:
             found.append(d.isoformat())
 
-    # 2b. Compact 8-digit OCR where '/' was misread as '1' (e.g. 16112126 -> 16/12/26)
+    # 2c. Mixed separator inkjet dates like "12/08 26" or "12 08/26"
     if not found:
-        for m in re.finditer(r"\b(\d{2})1(\d{2})1(\d{2})\b", normalized):
+        for m in re.finditer(r"\b(\d{1,2})[/.\-\s](\d{1,2})[/.\-\s](\d{2,4})\b", normalized):
+            day, month, yr = int(m.group(1)), int(m.group(3)), int(m.group(4))
+            d = _safe_date(yr, day, month) if month > 12 else _safe_date(yr, month, day)
+            if d:
+                found.append(d.isoformat())
+
+    # 2d. Compact / partially-slashed OCR where '/' was dropped (e.g. 15/122026, 1512/2026, 15122026)
+    if not found:
+        for pat in (
+            r"\b(\d{2})[/. -](\d{2})(20[2-4]\d)\b",
+            r"\b(\d{2})(\d{2})[/. -](20[2-4]\d)\b",
+            r"\b(\d{2})(\d{2})(20[2-4]\d)\b",
+        ):
+            for m in re.finditer(pat, normalized):
+                d = _safe_date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+                if d:
+                    found.append(d.isoformat())
+            if found:
+                break
+
+    # 2b. Compact 8-digit OCR where '/' was misread as '1' (e.g. 16112126 -> 16/12/26 or 1511212026 -> 15/12/2026)
+    if not found:
+        for m in re.finditer(r"\b(\d{2})[1|Il](\d{2})[1|Il](\d{4})\b", normalized):
+            d = _safe_date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+            if d:
+                found.append(d.isoformat())
+        for m in re.finditer(r"\b(\d{2})[1|Il](\d{2})[1|Il](\d{2})\b", normalized):
             d = _safe_date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
             if d:
                 found.append(d.isoformat())
@@ -176,9 +202,9 @@ def _extract_dates_from_fragment(fragment: str) -> list[str]:
 
 
 def _extract_quantity_and_unit(text: str):
-    # First check explicit Quantity / Net Wt lines
+    # First check explicit Quantity / Net Wt / Pack Size lines
     for line in text.splitlines():
-        if re.search(r"\b(qty|quantity|net\s*wt|net\s*weight|weight)\b", line, re.IGNORECASE):
+        if re.search(r"\b(qty|quantity|net\s*wt|net\s*weight|weight|pack\s*size)\b", line, re.IGNORECASE):
             m = re.search(
                 r"\b(\d+(?:\.\d+)?)\s*(kg|g|gm|gms|ml|ltr|litres|liters|pcs|pack|packs|L)\b",
                 line,
@@ -194,7 +220,7 @@ def _extract_quantity_and_unit(text: str):
                 return qty, unit_map.get(raw_unit, raw_unit)
 
     m = re.search(
-        r"\b(\d+(?:\.\d+)?)\s*(kg|g|gm|gms|ml|ltr|litres|liters|pcs|pack|packs)\b",
+        r"\b(\d+(?:\.\d+)?)\s*(kg|g|gm|gms|ml|ltr|litres|liters|L|pcs|pack|packs)\b",
         text,
         re.IGNORECASE,
     )
@@ -214,6 +240,48 @@ def _extract_quantity_and_unit(text: str):
     return qty, unit_map.get(raw_unit, raw_unit)
 
 
+def _guess_food_category(name: str) -> str:
+    low = (name or "").lower()
+    if any(k in low for k in ("milk", "curd", "yogurt", "paneer", "cheese", "butter", "ghee", "lassi")):
+        return "Dairy"
+    if any(k in low for k in ("tomato", "onion", "potato", "carrot", "peas", "spinach", "palak", "capsicum", "cucumber", "veg")):
+        return "Vegetables"
+    if any(k in low for k in ("apple", "banana", "mango", "orange", "grape", "fruit", "berry")):
+        return "Fruits"
+    if any(k in low for k in ("bread", "rice", "atta", "flour", "wheat", "oats", "poha", "suji", "rava", "dal", "lentil", "roti")):
+        return "Grains"
+    if any(k in low for k in ("biscuit", "chip", "snack", "chocolate", "cookie", "namkeen", "cake", "rusk", "noodle", "maggi", "bhujia", "jam")):
+        return "Snacks"
+    if any(k in low for k in ("juice", "tea", "coffee", "water", "soda", "cola", "drink")):
+        return "Beverages"
+    if any(k in low for k in ("chicken", "egg", "fish", "mutton", "prawn", "meat")):
+        return "Meat and Seafood"
+    return "Other"
+
+
+def _guess_food_brand(name: str) -> str | None:
+    low = (name or "").lower()
+    known = [
+        ("mother dairy", "Mother Dairy"),
+        ("amul", "Amul"),
+        ("britannia", "Britannia"),
+        ("aashirvaad", "Aashirvaad"),
+        ("tata sampann", "Tata Sampann"),
+        ("tata", "Tata"),
+        ("mdh", "MDH"),
+        ("maggi", "Maggi"),
+        ("parle", "Parle"),
+        ("fortune", "Fortune"),
+        ("kissan", "Kissan"),
+        ("haldiram", "Haldiram's"),
+        ("nestle", "Nestle"),
+    ]
+    for k, display in known:
+        if k in low:
+            return display
+    return None
+
+
 def _guess_product_name(lines: list[str]) -> tuple[str, str]:
     """
     Guess product name from OCR lines and return (name, confidence).
@@ -222,11 +290,24 @@ def _guess_product_name(lines: list[str]) -> tuple[str, str]:
     skip_words = (
         "exp", "mfg", "mfd", "pkd", "best before", "use by", "use before",
         "consume", "sell by", "valid", "batch", "mrp", "net wt", "net weight",
-        "ingredients", "fssai", "nutritional", "care", "customer", "email",
-        "contact", "complaint", "manufactured", "packed", "marketed",
+        "pack size", "ingredients", "fssai", "nutritional", "care", "customer",
+        "email", "contact", "complaint", "manufactured", "packed", "marketed",
+        "product name", "barcode", "code 128", "sample code", "not a retail",
+        "demo data", "fictional", "livescan", "foodloop", "page ", "print at",
     )
     for line in lines:
-        clean = re.sub(r"[^A-Za-z0-9\s&'-]", " ", line).strip()
+        # Handle "DECODED TEXT: AMUL TONED MILK" cleanly
+        m_dec = re.match(r"^\s*decoded\s*text\s*:\s*(.+)$", line, re.IGNORECASE)
+        if m_dec:
+            dec_name = re.sub(r"[^A-Za-z0-9\s&'-]", " ", m_dec.group(1)).strip()
+            dec_name = re.sub(r"\s+", " ", dec_name)
+            if len(dec_name) >= 3:
+                return dec_name.title(), "medium"
+            continue
+
+        # Strip leading item index like "01 Amul Toned Milk"
+        stripped = re.sub(r"^\s*\d{1,2}\s+(?=[A-Za-z]{2,})", "", line)
+        clean = re.sub(r"[^A-Za-z0-9\s&'-]", " ", stripped).strip()
         clean = re.sub(r"\s+", " ", clean)
         if len(clean) < 4 or len(clean) > 55:
             continue
@@ -285,9 +366,9 @@ def parse_ocr_text(raw_text: str) -> dict:
 
     for idx, line in enumerate(lines):
         low = line.lower()
-        # Wider window (-1 to +2 lines) to handle unaligned/skewed label printing
+        # Wider window (-1 to +4 lines) to handle padded boxes and unaligned label printing
         start_i = max(0, idx - 1)
-        end_i = min(len(lines), idx + 3)
+        end_i = min(len(lines), idx + 5)
         window = " ".join(lines[start_i:end_i])
 
         is_mfg_line = any(re.search(rf"\b{kw}\b", low) for kw in MFG_KEYWORDS)
@@ -343,33 +424,26 @@ def parse_ocr_text(raw_text: str) -> dict:
             computed = base_mfg + timedelta(days=days_add)
             expiry_candidates.append((computed.isoformat(), "Best Before", "medium"))
 
-    # Global fallback: handle unaligned dates anywhere on the package
+    # Global fallback: handle dates anywhere on the package (even when MFG/EXP labels are missing)
     if not expiry_candidates:
         today_iso = date.today().isoformat()
         all_dates = sorted(set(_extract_dates_from_fragment(raw_text)))
         if len(all_dates) >= 2:
             earliest = all_dates[0]
             latest = all_dates[-1]
-            # Only auto-select latest when an expiry keyword (EXP/USE BY/BEST BEFORE) was actually seen
-            # or an explicit MFG/PKD keyword anchored the earlier date.
-            if detected_exp_type:
-                if earliest not in mfg_dates and latest > earliest:
-                    mfg_dates.append(earliest)
-                if latest > earliest:
-                    conf = "medium" if latest >= today_iso else "low"
-                    expiry_candidates.append((latest, detected_exp_type, conf))
-            elif mfg_dates:
-                latest_mfg = max(mfg_dates)
-                later = [d for d in all_dates if d > latest_mfg]
-                if later:
-                    conf = "medium" if later[-1] >= today_iso else "low"
-                    expiry_candidates.append((later[-1], "Expiry", conf))
-            # If neither expiry nor MFG keywords were detected, do NOT blindly pick the latest date!
+            if earliest not in mfg_dates and latest > earliest:
+                mfg_dates.append(earliest)
+            if latest > earliest:
+                conf = "high" if detected_exp_type else ("medium" if latest >= today_iso else "low")
+                expiry_candidates.append((latest, detected_exp_type or "Expiry", conf))
         elif len(all_dates) == 1:
             only_date = all_dates[0]
-            if only_date not in mfg_dates and detected_exp_type:
-                conf = "medium" if only_date >= today_iso else "low"
-                expiry_candidates.append((only_date, detected_exp_type, conf))
+            if only_date not in mfg_dates:
+                if detected_exp_type:
+                    conf = "medium" if only_date >= today_iso else "low"
+                    expiry_candidates.append((only_date, detected_exp_type, conf))
+                elif only_date >= today_iso:
+                    expiry_candidates.append((only_date, "Expiry", "medium"))
 
     chosen_expiry = None
     chosen_type = detected_exp_type or "Expiry"
@@ -619,13 +693,32 @@ def parse_barcode(raw_code: str, lookup_product: bool = True) -> dict:
     product_info = lookup_product_by_barcode(gtin) if (lookup_product and gtin) else {}
     product_name = product_info.get("product_name")
 
+    # Support Code 128 / QR text barcodes that encode the product name directly
+    # (e.g. "AMUL TONED MILK", "TATA SALT", "DECODED TEXT: BRITANNIA BROWN BREAD").
+    if (
+        not product_name
+        and not gtin
+        and not re.match(r"^https?://", code, re.IGNORECASE)
+        and re.search(r"[A-Za-z]{2,}", code)
+    ):
+        cleaned_text = re.sub(r"^\s*decoded\s*text\s*:\s*", "", code, flags=re.IGNORECASE).strip()
+        cleaned_text = re.sub(r"\s+", " ", cleaned_text)
+        if cleaned_text and len(cleaned_text) <= 80:
+            product_name = cleaned_text.title()
+            barcode_format = "CODE_128"
+            product_info = {
+                "product_name": product_name,
+                "brand": _guess_food_brand(product_name),
+                "category": _guess_food_category(product_name),
+            }
+
     has_expiry = expiry_date is not None
     if has_expiry and product_name:
         message = f"Found \"{product_name}\" with GS1 {date_type} date ({expiry_date})."
     elif has_expiry:
         message = f"Recognised GS1 {date_type} date ({expiry_date})."
     elif product_name:
-        message = f"Found product \"{product_name}\" ({barcode_format}). No expiry date is encoded in retail barcodes—please photograph the label or enter the expiry date manually."
+        message = f"Found product \"{product_name}\" ({barcode_format}). Now point camera at the EXP / Use By date."
     else:
         message = "Retail barcode detected (no expiry date encoded). Please photograph the product label or enter the product name and expiry date manually."
 
@@ -659,13 +752,14 @@ def extract_label_with_gemini(
 
     b64_img = base64.b64encode(image_bytes).decode("utf-8")
     prompt = (
-        "Read this food or medicine package label carefully, even if slightly blurry. "
+        "Read this food package label carefully, even if slightly blurry or angled. "
         "Extract ONLY what is visibly printed as JSON with keys: "
-        "product_name (string or null), brand (string or null), mfg_date (YYYY-MM-DD or null), "
+        "product_name (string or null — ONLY the actual food product name, NEVER consumer care lines, addresses, FSSAI, or batch numbers), "
+        "brand (string or null), mfg_date (YYYY-MM-DD or null), "
         "expiry_date (YYYY-MM-DD or null), date_type ('Expiry' | 'Use By' | 'Best Before'), "
         "quantity (number or null), unit (string or null). "
-        "Never confuse manufacturing/packed date (MFG/MFD/PKD) with expiry date. "
-        "If expiry_date is unreadable, return null for expiry_date."
+        "Pay close attention to EXP, EXPIRY, USE BY, BEST BEFORE, BB, and distinguish them from MFG, MFD, PKD. "
+        "If expiry_date is not clearly visible, return null for expiry_date."
     )
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -694,16 +788,29 @@ def extract_label_with_gemini(
     raw_json = data["candidates"][0]["content"]["parts"][0]["text"]
     parsed = json.loads(raw_json)
 
-    exp = parsed.get("expiry_date")
+    def _norm_gemini_date(val) -> str | None:
+        if not val or not isinstance(val, str):
+            return None
+        v = val.strip()
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+            return v
+        extracted = _extract_dates_from_fragment(v)
+        return extracted[0] if extracted else None
+
+    exp = _norm_gemini_date(parsed.get("expiry_date"))
+    mfg = _norm_gemini_date(parsed.get("mfg_date"))
     dtype = parsed.get("date_type") or "Expiry"
     if dtype not in ("Expiry", "Use By", "Best Before"):
         dtype = "Expiry"
 
+    pname = (parsed.get("product_name") or "").strip()
+
     return {
-        "product_name": parsed.get("product_name") or "",
-        "name_confidence": "high" if parsed.get("product_name") else "none",
-        "brand": parsed.get("brand") or "",
-        "mfg_date": parsed.get("mfg_date"),
+        "product_name": pname,
+        "name_confidence": "high" if pname else "none",
+        "needs_manual_name": not bool(pname),
+        "brand": (parsed.get("brand") or "").strip(),
+        "mfg_date": mfg,
         "expiry_date": exp,
         "date_type": dtype,
         "candidate_dates": [exp] if exp else [],
@@ -717,3 +824,232 @@ def extract_label_with_gemini(
             else "AI Vision could not read an expiry date. Please enter it manually."
         ),
     }
+
+
+def _extract_pdf_text_streams(pdf_bytes: bytes) -> str:
+    """
+    Pure-Python extractor for embedded PDF text operators (`(...) Tj` and `[...] TJ`)
+    across uncompressed and FlateDecode streams. Requires zero third-party PDF packages.
+    """
+    import zlib
+
+    chunks: list[str] = []
+    # Find stream ... endstream blocks
+    for m in re.finditer(rb"stream\r?\n(.*?)\r?\n?endstream", pdf_bytes, re.DOTALL):
+        raw_stream = m.group(1)
+        data = raw_stream
+        try:
+            data = zlib.decompress(raw_stream)
+        except Exception:
+            pass
+        text_stream = data.decode("latin-1", errors="ignore")
+        # Collect text per line/BT block while joining TJ array segments on the same line
+        for op in re.finditer(
+            r"\[((?:[^\[\]]|\([^()]*\))*)\]\s*TJ|\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj|(?:Td|TD|T\*|Tm)\b",
+            text_stream,
+        ):
+            if op.group(1) is not None:
+                parts = [
+                    p.replace("\\(", "(").replace("\\)", ")").replace("\\\\", "\\")
+                    for p in re.findall(r"\(([^()\\]*(?:\\.[^()\\]*)*)\)", op.group(1))
+                ]
+                joined = "".join(parts).strip()
+                if joined:
+                    chunks.append(joined)
+            elif op.group(2) is not None:
+                s = (
+                    op.group(2)
+                    .replace("\\(", "(")
+                    .replace("\\)", ")")
+                    .replace("\\\\", "\\")
+                    .strip()
+                )
+                if s:
+                    chunks.append(s)
+    return "\n".join(chunks)
+
+
+def parse_label_sheet_text(raw_text: str) -> list[dict]:
+    """
+    Parse text containing one or multiple product label cards (such as FoodLoop Demo Labels PDF)
+    into structured product items with name, brand, category, quantity, unit, mfg_date, expiry_date.
+    """
+    raw_lines = [ln.strip() for ln in (raw_text or "").splitlines() if ln.strip()]
+    if not raw_lines:
+        return []
+
+    # Merge isolated 2-digit index tokens like "01" followed by "Amul Toned Milk"
+    lines: list[str] = []
+    i = 0
+    while i < len(raw_lines):
+        cur = raw_lines[i]
+        if (
+            re.fullmatch(r"(?:0?\d|1\d|2\d)", cur)
+            and i + 1 < len(raw_lines)
+            and re.match(r"^[A-Za-z]{2,}", raw_lines[i + 1])
+        ):
+            lines.append(f"{cur} {raw_lines[i + 1]}")
+            i += 2
+            continue
+        lines.append(cur)
+        i += 1
+
+    # Segment into blocks whenever we see a numbered label header like "01 Amul Toned Milk"
+    # or a fallback "PACK SIZE:" / "DECODED TEXT:" boundary if numbered headers aren't present.
+    blocks: list[list[str]] = []
+    current: list[str] = []
+    for ln in lines:
+        if re.match(r"^(?:0?\d{1,2}|1\d|2\d)\s+[A-Za-z]{2,}", ln) and not re.search(
+            r"\b(page|of|date|20\d{2})\b", ln, re.IGNORECASE
+        ):
+            if current:
+                blocks.append(current)
+            current = [ln]
+        elif current:
+            current.append(ln)
+    if current:
+        blocks.append(current)
+
+    # If no numbered cards were detected, try single-label parse_ocr_text
+    if not blocks:
+        single = parse_ocr_text(raw_text)
+        if single.get("product_name") or single.get("expiry_date"):
+            pname = single.get("product_name") or ""
+            return [
+                {
+                    "product_name": pname,
+                    "name_confidence": single.get("name_confidence") or "low",
+                    "brand": _guess_food_brand(pname) or "",
+                    "category": _guess_food_category(pname) if pname else "Other",
+                    "quantity": single.get("quantity") or 1,
+                    "unit": single.get("unit") or "pcs",
+                    "mfg_date": single.get("mfg_date") or "",
+                    "expiry_date": single.get("expiry_date") or "",
+                    "date_type": single.get("date_type") or "Expiry",
+                    "barcode": pname.upper() if pname else "",
+                }
+            ]
+        return []
+
+    parsed_items: list[dict] = []
+    seen_names: set[str] = set()
+    for blk in blocks:
+        header_raw = blk[0]
+        header_clean = re.sub(r"^\d{1,2}\s+", "", header_raw).strip()
+        blk_text = "\n".join(blk)
+
+        # Look for DECODED TEXT inside block as authoritative Code 128 barcode text
+        dec_match = re.search(r"decoded\s*text\s*:\s*([^\n]+)", blk_text, re.IGNORECASE)
+        barcode_val = dec_match.group(1).strip() if dec_match else header_clean.upper()
+
+        ocr_res = parse_ocr_text("\n".join(blk[1:]) if len(blk) > 1 else blk_text)
+        name = header_clean or ocr_res.get("product_name") or (barcode_val.title() if barcode_val else "")
+        if not name or name.lower() in seen_names:
+            continue
+        seen_names.add(name.lower())
+
+        qty, unit = _extract_quantity_and_unit(blk_text)
+        parsed_items.append(
+            {
+                "product_name": name,
+                "name_confidence": "high",
+                "brand": _guess_food_brand(name) or "",
+                "category": _guess_food_category(name),
+                "quantity": qty or ocr_res.get("quantity") or 1,
+                "unit": unit or ocr_res.get("unit") or "pcs",
+                "mfg_date": ocr_res.get("mfg_date") or "",
+                "expiry_date": ocr_res.get("expiry_date") or "",
+                "date_type": ocr_res.get("date_type") or "Expiry",
+                "barcode": barcode_val,
+            }
+        )
+    return parsed_items
+
+
+def extract_label_sheet(
+    file_bytes: bytes, mime_type: str, api_key: str = "", raw_text: str = ""
+) -> list[dict]:
+    """
+    Extract 1..N product labels from an uploaded PDF or image sheet.
+    1. Tries text extraction first (PDF text streams or provided OCR text).
+    2. Falls back to Gemini Vision (`application/pdf` or `image/*`) if needed and configured.
+    """
+    if raw_text and raw_text.strip():
+        items = parse_label_sheet_text(raw_text)
+        if items:
+            return items
+
+    if mime_type == "application/pdf" or file_bytes[:4] == b"%PDF":
+        pdf_text = _extract_pdf_text_streams(file_bytes)
+        if pdf_text.strip():
+            items = parse_label_sheet_text(pdf_text)
+            if items:
+                return items
+
+    if api_key:
+        b64_data = base64.b64encode(file_bytes).decode("utf-8")
+        prompt = (
+            "Extract ALL food product labels from this PDF or image as JSON with key 'items' "
+            "(an array of objects). Each object must have: product_name (string), brand (string or null), "
+            "category ('Dairy'|'Vegetables'|'Fruits'|'Grains'|'Snacks'|'Beverages'|'Meat and Seafood'|'Other'), "
+            "quantity (number), unit (string), mfg_date (YYYY-MM-DD or null), expiry_date (YYYY-MM-DD or null), "
+            "date_type ('Expiry'|'Use By'|'Best Before'), barcode (string or null — include Code 128 decoded text if shown). "
+            "Convert DD/MM/YYYY dates to YYYY-MM-DD. Extract every label across all pages."
+        )
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"gemini-2.5-flash:generateContent?key={api_key}"
+        )
+        payload = {
+            "contents": [
+                {
+                    "parts": [
+                        {"text": prompt},
+                        {"inline_data": {"mime_type": mime_type or "application/pdf", "data": b64_data}},
+                    ]
+                }
+            ],
+            "generationConfig": {"responseMimeType": "application/json"},
+        }
+        try:
+            resp = requests.post(url, json=payload, timeout=25)
+            if resp.status_code == 200:
+                raw_json = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                parsed = json.loads(raw_json)
+                out = []
+                for it in parsed.get("items") or []:
+                    pname = (it.get("product_name") or "").strip()
+                    if not pname:
+                        continue
+                    exp_raw = it.get("expiry_date")
+                    mfg_raw = it.get("mfg_date")
+                    exp = (
+                        exp_raw
+                        if (isinstance(exp_raw, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", exp_raw.strip()))
+                        else (_extract_dates_from_fragment(str(exp_raw or "")) or [""])[0]
+                    )
+                    mfg = (
+                        mfg_raw
+                        if (isinstance(mfg_raw, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", mfg_raw.strip()))
+                        else (_extract_dates_from_fragment(str(mfg_raw or "")) or [""])[0]
+                    )
+                    out.append(
+                        {
+                            "product_name": pname,
+                            "name_confidence": "high",
+                            "brand": (it.get("brand") or _guess_food_brand(pname) or "").strip(),
+                            "category": it.get("category") or _guess_food_category(pname),
+                            "quantity": float(it.get("quantity") or 1),
+                            "unit": (it.get("unit") or "pcs").strip() or "pcs",
+                            "mfg_date": mfg,
+                            "expiry_date": exp,
+                            "date_type": it.get("date_type") if it.get("date_type") in ("Expiry", "Use By", "Best Before") else "Expiry",
+                            "barcode": (it.get("barcode") or pname.upper()).strip(),
+                        }
+                    )
+                if out:
+                    return out
+        except Exception:
+            pass
+
+    return []

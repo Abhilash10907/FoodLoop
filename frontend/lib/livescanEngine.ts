@@ -146,6 +146,11 @@ function resolveNameUpdate(
       ? "medium"
       : incomingConf;
 
+  // Do not accept a single uncertain low-confidence OCR guess as the product name
+  if (effectiveConf === "low" && !existingName.trim()) {
+    return { name: "", confidence: "none", votes };
+  }
+
   if (!existingName.trim() || CONF_RANK[effectiveConf] > CONF_RANK[existingConf]) {
     return { name: cleanIn, confidence: effectiveConf, votes };
   }
@@ -187,21 +192,40 @@ export function mergeDetection(
       return false;
     });
 
-    // 3. Turning package around: if incoming only has expiry/dates (no barcode, no strong name)
-    // attach it to the active target or most recent pending item missing an expiry date.
+    // 3. Attach missing fields (e.g. expiry date or name) to active_target_id ONLY if
+    // the incoming frame does NOT represent a different barcode or a different product name.
+    if (matchIdx === -1 && incoming.active_target_id) {
+      const activeIdx = prevList.findIndex((d) => {
+        if (d.id !== incoming.active_target_id) return false;
+        if (inBarcode && d.barcode && d.barcode !== inBarcode) return false;
+        if (
+          inName &&
+          d.name &&
+          (inNameConf === "high" || inNameConf === "medium") &&
+          d.name.toLowerCase() !== inName.toLowerCase() &&
+          tokenOverlap(d.name, inName) < 0.35
+        ) {
+          // Camera moved to a different product! Do not merge into old target.
+          return false;
+        }
+        const missingName = !d.name.trim() || d.name_confidence === "low" || d.name_confidence === "none";
+        const missingExpiry = !d.expiry_date;
+        return missingName || missingExpiry;
+      });
+      if (activeIdx >= 0) {
+        matchIdx = activeIdx;
+      }
+    }
+
+    // 4. Fallback: if incoming only has expiry/dates (no barcode, no strong name)
+    // attach it to the most recent pending item missing an expiry date.
     if (
       matchIdx === -1 &&
       !inBarcode &&
+      (!inName || inNameConf === "low" || inNameConf === "none") &&
       (inExpiry || inCandidates.length > 0)
     ) {
-      if (incoming.active_target_id) {
-        matchIdx = prevList.findIndex(
-          (d) => d.id === incoming.active_target_id && !d.expiry_date
-        );
-      }
-      if (matchIdx === -1) {
-        matchIdx = prevList.findIndex((d) => !d.expiry_date);
-      }
+      matchIdx = prevList.findIndex((d) => !d.expiry_date);
     }
   }
 
@@ -270,11 +294,13 @@ export function mergeDetection(
     return { list: next, matchedId: updated.id };
   }
 
-  // Create new detection
+  // Create new detection (only promote name if medium/high confidence)
   const votes: Record<string, number> = {};
   if (inName) {
     votes[inName.toLowerCase()] = 1;
   }
+  const initialName = inNameConf === "low" ? "" : inName;
+  const initialConf: NameConfidence = inNameConf === "low" ? "none" : inNameConf;
 
   let note = incoming.confidence_note || "";
   if (!inExpiry) {
@@ -282,12 +308,14 @@ export function mergeDetection(
       inCandidates.length >= 2
         ? "Multiple dates detected without clear labels. Please confirm which date is the expiry date."
         : EXPIRY_NOT_VISIBLE_MSG;
+  } else if (!initialName) {
+    note = "Expiry date detected! Show front label or barcode to capture product name.";
   }
 
   const created: LiveDetection = {
     id: `det-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
-    name: inName,
-    name_confidence: inNameConf,
+    name: initialName,
+    name_confidence: initialConf,
     ocr_name_votes: votes,
     brand: incoming.brand || "",
     category: incoming.category || "Other",
